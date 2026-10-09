@@ -1,4 +1,3 @@
 # local secrets: never commit API keys
 labs/**/config.local.js
-.env
-.env.*
+node_modules
