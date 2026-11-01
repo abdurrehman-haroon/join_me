@@ -1,4 +1,3 @@
-.env
 *.local
 .DS_Store
 frontend/node_modules/
@@ -8,3 +7,4 @@ backend/api
 .idea/
 .pnpm-store/
 frontend/.claude/
+node_modules
