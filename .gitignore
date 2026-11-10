@@ -8,3 +8,4 @@ backend/api
 .pnpm-store/
 frontend/.claude/
 node_modules
+config.bat
