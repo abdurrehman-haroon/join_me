@@ -9,7 +9,7 @@ For each feature, discuss schema with the user, then frontend mechanics, then im
 
 ## Agreed map direction
 
-Use a real geographic map with MapLibre and OpenFreeMap tiles. Preserve Floodlight colors/type and keep sample-data previews distinct from connected features. `design/lahore-skin/` is the visual reference for Explore.
+Use a real geographic map with MapLibre and OpenFreeMap tiles. Preserve Floodlight colors/type for cards and controls and keep sample-data previews distinct from connected features. `design/lahore-skin/` is the visual reference for Explore's cards; the sign-in intro and the Explore map use the Starry Night night skin (`design/starry-night/README.md`), the place picker the day skin.
 
 Explore opens on Lahore and moves through City -> District cards over a MapLibre map; a district's feed shows its place cards (there is no separate place level for now). Selections frame the map, which follows the feed and takes no gestures of its own. The hierarchy API supplies districts, places, spots and upcoming events. Empty/loading/error/retry states are required.
 

@@ -9,5 +9,4 @@ backend/api
 frontend/.claude/
 node_modules
 # Local secrets
-.env
-.env.local
+config.bat

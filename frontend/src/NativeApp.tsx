@@ -41,6 +41,21 @@ export default function NativeApp() {
     DMSans_500Medium,
     DMSans_700Bold,
   });
+  // An event opened from a shared joinme://events/{id} link. Read here, once per app run,
+  // and cleared when closed, so signing in again does not reopen the link that launched
+  // the app; a link opened before sign-in waits until someone is signed in.
+  const [linkedEventID, setLinkedEventID] = useState<string | null>(null);
+  useEffect(() => {
+    const open = (url: string | null) => {
+      const id = url?.match(/^joinme:\/\/events\/([0-9a-f-]{36})\/?$/i)?.[1];
+      if (id) setLinkedEventID(id.toLowerCase());
+    };
+    void Linking.getInitialURL().then(open);
+    const subscription = Linking.addEventListener("url", ({ url }) =>
+      open(url),
+    );
+    return () => subscription.remove();
+  }, []);
   if (!loaded && !fontError)
     return (
       <View style={styles.loading}>
@@ -50,7 +65,7 @@ export default function NativeApp() {
   return (
     <GestureHandlerRootView style={styles.root}>
       <AuthProvider>
-        <SignInGate />
+        <SignInGate linkedEventID={linkedEventID} onCloseLinkedEvent={() => setLinkedEventID(null)} />
       </AuthProvider>
     </GestureHandlerRootView>
   );
@@ -58,7 +73,13 @@ export default function NativeApp() {
 
 // Nothing in the app is reachable without signing in. The signed-in app is rebuilt for
 // each account, so the activity queue and live connection never carry over between people.
-function SignInGate() {
+function SignInGate({
+  linkedEventID,
+  onCloseLinkedEvent,
+}: {
+  linkedEventID: string | null;
+  onCloseLinkedEvent: () => void;
+}) {
   const { state, retry, signOut } = useAuth();
   if (state.status === "loading")
     return (
@@ -80,24 +101,23 @@ function SignInGate() {
       </View>
     );
   if (state.status === "signedOut") return <SignInScreen />;
-  return <SignedInApp key={state.user.id} />;
+  return (
+    <SignedInApp
+      key={state.user.id}
+      linkedEventID={linkedEventID}
+      onCloseLinkedEvent={onCloseLinkedEvent}
+    />
+  );
 }
 
-function SignedInApp() {
+function SignedInApp({
+  linkedEventID,
+  onCloseLinkedEvent,
+}: {
+  linkedEventID: string | null;
+  onCloseLinkedEvent: () => void;
+}) {
   const [tab, setTab] = useState<Tab>("explore");
-  // An event opened from a shared joinme://events/{id} link.
-  const [linkedEventID, setLinkedEventID] = useState<string | null>(null);
-  useEffect(() => {
-    const open = (url: string | null) => {
-      const id = url?.match(/^joinme:\/\/events\/([0-9a-f-]{36})\/?$/i)?.[1];
-      if (id) setLinkedEventID(id.toLowerCase());
-    };
-    void Linking.getInitialURL().then(open);
-    const subscription = Linking.addEventListener("url", ({ url }) =>
-      open(url),
-    );
-    return () => subscription.remove();
-  }, []);
   // The ＋ is an action, not a tab: Explore opens the create form over itself.
   const explore = useRef<{ startCreating: () => void }>(null);
   const [exploreOpenedByCreate, setExploreOpenedByCreate] = useState(false);
@@ -155,7 +175,7 @@ function SignedInApp() {
               <LinkedEvent
                 key={linkedEventID}
                 id={linkedEventID}
-                onClose={() => setLinkedEventID(null)}
+                onClose={onCloseLinkedEvent}
               />
             )}
           </View>
