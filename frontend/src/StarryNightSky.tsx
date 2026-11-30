@@ -1,5 +1,5 @@
 import { Canvas, Fill, Shader, Skia } from "@shopify/react-native-skia";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { StyleSheet, useWindowDimensions } from "react-native";
 import {
   Easing,
@@ -16,25 +16,10 @@ import {
 // One GPU shader draws it; Reanimated advances its clock on the UI thread, so the
 // JavaScript thread stays free for the map camera. See design/starry-night/README.md.
 
-// Colours shared by the night screens: the sign-in screen and the map skin.
-export const night = {
-  deep: "#0A1433", // the darkest sky, and the screen behind everything
-  navy: "#12224F", // cards
-  cobalt: "#1E3A7B", // raised controls
-  line: "#2C4A86", // borders
-  field: "#0D1A40", // text fields
-  fieldLine: "#5573B3", // text field and code box borders: 3:1 against card and field
-  cream: "#F6EFD9", // main text
-  muted: "#AFC0DA", // secondary text
-  placeholder: "#8597BC",
-  star: "#F4D35E", // chrome yellow: stars and the main action
-  moon: "#F2A541",
-  ink: "#0A1433", // text on yellow
-  error: "#FF9B8A",
-};
 
-// Uniform order and names must match the shader below.
-const sky = Skia.RuntimeEffect.Make(`
+// Uniform order and names must match the shader below. If the shader cannot compile,
+// the sky is left out and the screen keeps its plain night background.
+const sky = makeSky(`
 uniform float2 resolution;
 uniform float time;
 uniform float reveal;
@@ -154,7 +139,16 @@ half4 main(float2 fragCoord) {
   float alpha = (1.0 - smoothstep(0.55, 1.0, uv.y)) * smoothstep(0.0, 0.6, reveal);
   return half4(colour * alpha, alpha);
 }
-`)!;
+`);
+
+function makeSky(source: string) {
+  try {
+    return Skia.RuntimeEffect.Make(source);
+  } catch (problem) {
+    console.warn("Starry Night sky shader failed to compile", problem);
+    return null;
+  }
+}
 
 // Where a finger is and how strongly it stirs the sky (0 to 1), plus the phone's tilt
 // (-1 to 1 on each axis). The screen writes these; the shader reads them every frame.
@@ -167,13 +161,16 @@ export type SkyInputs = {
 };
 
 export function useSkyInputs(): SkyInputs {
-  return {
-    touchX: useSharedValue(0),
-    touchY: useSharedValue(0),
-    touchAmount: useSharedValue(0),
-    tiltX: useSharedValue(0),
-    tiltY: useSharedValue(0),
-  };
+  const touchX = useSharedValue(0);
+  const touchY = useSharedValue(0);
+  const touchAmount = useSharedValue(0);
+  const tiltX = useSharedValue(0);
+  const tiltY = useSharedValue(0);
+  // One object for the screen's lifetime, so effects that depend on it run once.
+  return useMemo(
+    () => ({ touchX, touchY, touchAmount, tiltX, tiltY }),
+    [touchX, touchY, touchAmount, tiltX, tiltY],
+  );
 }
 
 // The sky's share of the screen height; the map shows through its faded lower part.
@@ -203,17 +200,25 @@ export default function StarryNightSky({
     reveal.set(reduceMotion ? 1 : withTiming(1, { duration: 1600, easing: Easing.out(Easing.cubic) }));
   }, [reduceMotion, reveal]);
 
-  useEffect(() => {
-    speed.set(withTiming(moving ? 1 : 0, { duration: 700, easing: Easing.inOut(Easing.sin) }));
-  }, [moving, speed]);
-
   const clock = useFrameCallback((frame) => {
     time.set(time.get() + ((frame.timeSincePreviousFrame ?? 16) / 1000) * speed.get());
   }, false);
+  // Behind a form the paint slows to a stop over 700 ms, then the clock stops, so the
+  // sky draws nothing more until the welcome card comes back.
   useEffect(() => {
-    clock.setActive(!reduceMotion);
-    if (reduceMotion) time.set(stillTime);
-  }, [reduceMotion, clock, time]);
+    if (reduceMotion) {
+      clock.setActive(false);
+      time.set(stillTime);
+      return;
+    }
+    speed.set(withTiming(moving ? 1 : 0, { duration: 700, easing: Easing.inOut(Easing.sin) }));
+    if (moving) {
+      clock.setActive(true);
+      return;
+    }
+    const stop = setTimeout(() => clock.setActive(false), 700);
+    return () => clearTimeout(stop);
+  }, [moving, reduceMotion, clock, speed, time]);
 
   const uniforms = useDerivedValue(() => ({
     resolution: [width, canvasHeight],
@@ -224,6 +229,7 @@ export default function StarryNightSky({
     tilt: reduceMotion ? [0, 0] : [inputs.tiltX.get(), inputs.tiltY.get()],
   }));
 
+  if (!sky) return null;
   return (
     <Canvas
       pointerEvents="none"
