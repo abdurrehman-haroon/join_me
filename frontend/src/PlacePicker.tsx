@@ -39,6 +39,7 @@ import PinSheet, {
   type PinTracking,
   type PinVia,
 } from "./PinSheet";
+import { apiFetch, authHeaders } from "./api";
 
 export type PickerPlace = {
   id: string;
@@ -105,12 +106,20 @@ const boldFont = ["Noto Sans Bold"];
 // around (see lookedEnough). It is shown at most once per app run; ⌖ asks any time.
 let askedThisRun = false;
 
+// The list includes the viewer's private places, so it is kept only for the session
+// that loaded it.
+let placesSession: string | undefined;
 let placesRequest: Promise<{
   places: PickerPlace[];
   districts: Record<string, string>;
 }> | null = null;
 function loadPlaces(apiURL: string) {
-  placesRequest ??= fetch(`${apiURL}/cities/${citySlug}/places`)
+  const session = authHeaders().Authorization;
+  if (session !== placesSession) {
+    placesSession = session;
+    placesRequest = null;
+  }
+  placesRequest ??= apiFetch(`${apiURL}/cities/${citySlug}/places`)
     .then(async (response) => {
       if (!response.ok) throw new Error(await response.text());
       const body: {
@@ -248,7 +257,7 @@ export default function PlacePicker({
     try {
       const at = (await map.current.unproject(pinPoint)) as LngLat;
       setPin((current) => current && { ...current, at, checking: true });
-      const response = await fetch(
+      const response = await apiFetch(
         `${apiURL}/cities/${citySlug}/places/nearby?lng=${at[0].toFixed(6)}&lat=${at[1].toFixed(6)}`,
         { signal: controller.signal },
       );
@@ -376,7 +385,7 @@ export default function PlacePicker({
     if (!typed || !data) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetch(
+      apiFetch(
         `${apiURL}/cities/${citySlug}/places/search?q=${encodeURIComponent(typed)}&limit=50${here ? `&near=${here[0].toFixed(5)},${here[1].toFixed(5)}` : ""}`,
         { signal: controller.signal },
       )
@@ -432,7 +441,7 @@ export default function PlacePicker({
     const place = selected?.place;
     if (!place || place.events === 0) return;
     const controller = new AbortController();
-    fetch(
+    apiFetch(
       `${apiURL}/cities/${citySlug}/districts/${place.district}/places/${place.slug}`,
       { signal: controller.signal },
     )

@@ -8,6 +8,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import type { EventSummary } from "./EventDetails";
+import { night } from "./StarryNightSky";
 
 // The Lahore prototype's palette and type (design/lahore-skin/style.css).
 export const explore = {
@@ -196,6 +197,7 @@ export function PlaceCard({
   // camera's ease into a new level.
   const scrolling = useRef(false);
   const [carouselWidth, setCarouselWidth] = useState(0);
+  // Each event card is inset 16 pt on both sides; the next one peeks in at the right.
   const eventWidth = Math.max(0, carouselWidth - 32);
   const eventStride = eventWidth + 10;
 
@@ -233,7 +235,6 @@ export function PlaceCard({
       </View>
       {events.length ? (
         <View
-          style={styles.carouselStrip}
           onLayout={(event) => setCarouselWidth(event.nativeEvent.layout.width)}
           onTouchStart={onTouchCarousel}
         >
@@ -444,28 +445,38 @@ export function EndCard({
 const styles = StyleSheet.create({
   red: { color: explore.red },
   hero: { gap: 6, paddingBottom: 8 },
+  // The hero sits straight on the night map, so it uses the night palette with a soft
+  // shade that keeps it readable over gold roads and labels.
   heroKicker: {
     fontFamily: explore.bodyBold,
     fontSize: 11,
     letterSpacing: 2.5,
-    color: explore.ink,
+    color: night.star,
+    textShadowColor: night.deep,
+    textShadowRadius: 8,
   },
   heroExplore: {
     fontFamily: explore.bodyMedium,
     fontSize: 14,
-    color: explore.ink,
+    color: night.cream,
+    textShadowColor: night.deep,
+    textShadowRadius: 8,
   },
   heroTitle: {
     fontFamily: explore.display,
     fontSize: 104,
     lineHeight: 96,
-    color: explore.ink,
+    color: night.cream,
+    textShadowColor: night.deep,
+    textShadowRadius: 16,
   },
   heroIntro: {
     fontFamily: explore.body,
     fontSize: 15,
     lineHeight: 22,
-    color: explore.muted,
+    color: night.muted,
+    textShadowColor: night.deep,
+    textShadowRadius: 8,
   },
   portal: {
     marginTop: 10,
@@ -658,13 +669,13 @@ const styles = StyleSheet.create({
   },
   link: { fontFamily: explore.bodyBold, fontSize: 13, color: explore.ink },
   // Events sit flush on a sage strip, with the next one peeking in on the right.
-  carouselStrip: { backgroundColor: "#E7ECDF" },
-  carouselContent: { paddingRight: 32, gap: 10 },
+  carouselContent: { paddingHorizontal: 16, paddingTop: 12, gap: 10 },
+  // Warm white on the paper card, edged like the district card's "First up".
   eventCard: {
-    backgroundColor: "#F4F5F0",
+    backgroundColor: explore.cream,
     borderRadius: 12,
-    borderRightWidth: 1,
-    borderRightColor: "#D5DDCE",
+    borderWidth: 1,
+    borderColor: explore.line,
     padding: 16,
     gap: 8,
   },

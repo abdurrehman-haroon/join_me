@@ -1,9 +1,15 @@
 openapi: 3.0.3
 info:
   title: Join Me API
-  version: 0.1.0
+  version: 0.2.0
+  description: >-
+    Every endpoint except /healthz and /auth/* needs a session token from sign-in, sent as
+    "Authorization: Bearer <token>" (WebSocket and long poll included), and answers 401
+    without a valid one. Endpoints act as the signed-in user; callers never choose a user.
 servers:
   - url: http://localhost:8080
+security:
+  - session: []
 paths:
   /activities:
     post:
@@ -85,6 +91,7 @@ paths:
   /healthz:
     get:
       summary: Check API availability
+      security: []
       responses:
         '200':
           description: API is running
@@ -97,6 +104,181 @@ paths:
                   status:
                     type: string
                     enum: [ok]
+  /auth/signup:
+    post:
+      summary: Create an account with email and password
+      description: >-
+        Creates an account whose email is not verified yet and emails a 6-digit code (valid 10 minutes).
+        Signing up again before verifying changes nothing but sends a new code; the password is set when the
+        email is verified. Passwords are 10–200 characters, stored as argon2id hashes. One code per email per
+        30 seconds, five per hour.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, username, password]
+              properties:
+                email: { type: string, format: email }
+                username:
+                  type: string
+                  pattern: '^[A-Za-z0-9._]{3,30}$'
+                  description: Signs in like the email and is shown on the person's events. Unique ignoring case.
+                password: { type: string, minLength: 10, maxLength: 200 }
+      responses:
+        '202': { description: Account saved; verification code emailed }
+        '400': { $ref: '#/components/responses/AuthProblem' }
+        '409': { description: A verified account already uses this email, or the username is taken }
+        '429': { description: A code was sent moments ago, or five in the last hour }
+        '502': { description: The email could not be sent }
+  /auth/verify-email/code:
+    post:
+      summary: Email a new verification code
+      description: Sends only if the email belongs to an unverified account and the resend limits allow; always answers 204.
+      security: []
+      requestBody: { $ref: '#/components/requestBodies/EmailOnly' }
+      responses:
+        '204': { description: Code sent if an unverified account uses this email }
+        '400': { $ref: '#/components/responses/AuthProblem' }
+  /auth/verify-email:
+    post:
+      summary: Verify the email with its code, set the password and sign in
+      description: >-
+        The password sent with the code becomes the account's password, so only the inbox owner chooses it.
+        A code works once; a newer code replaces older ones; five wrong tries lock it.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, code, password]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string, description: 6 digits; spaces are ignored }
+                password: { type: string, minLength: 10, maxLength: 200 }
+      responses:
+        '200': { $ref: '#/components/responses/SignedIn' }
+        '400': { $ref: '#/components/responses/AuthProblem' }
+        '401': { description: The code is wrong or has expired }
+        '429': { description: Too many wrong tries; ask for a new code }
+  /auth/login:
+    post:
+      summary: Sign in with email or username and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password]
+              properties:
+                login: { type: string, description: Email address, or username (case ignored) }
+                password: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/SignedIn' }
+        '400': { $ref: '#/components/responses/AuthProblem' }
+        '401': { description: The email and password don't match an account (also for Google/Apple-only accounts) }
+        '403':
+          description: The email is not verified yet; a new code has been emailed to the address given here
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, email]
+                properties:
+                  message: { type: string }
+                  email: { type: string, format: email }
+        '429': { description: Ten wrong passwords for this email in 15 minutes; wait or reset the password }
+  /auth/password-reset/code:
+    post:
+      summary: Email a password reset code
+      description: Always answers 204, whether or not the email has an account.
+      security: []
+      requestBody: { $ref: '#/components/requestBodies/EmailOnly' }
+      responses:
+        '204': { description: Code sent if an account uses this email }
+        '400': { $ref: '#/components/responses/AuthProblem' }
+  /auth/password-reset:
+    post:
+      summary: Set a new password with a reset code and sign in
+      description: Signs out every other device. The code also verifies the email.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, code, password]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string, description: 6 digits; spaces are ignored }
+                password: { type: string, minLength: 10, maxLength: 200 }
+      responses:
+        '200': { $ref: '#/components/responses/SignedIn' }
+        '400': { $ref: '#/components/responses/AuthProblem' }
+        '401': { description: The code is wrong or has expired }
+        '429': { description: Too many wrong tries; ask for a new code }
+  /auth/google:
+    post:
+      summary: Sign in with a Google ID token
+      description: >-
+        The token's audience must be one of GOOGLE_CLIENT_IDS and its email verified. The first sign-in
+        links to the account with the same email or creates one; an unverified password account with that
+        email becomes verified and loses its password.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id_token]
+              properties:
+                id_token: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/SignedIn' }
+        '401': { description: The token was rejected }
+        '503': { description: Google sign-in is not configured on this server }
+  /auth/apple:
+    post:
+      summary: Sign in with an Apple identity token
+      description: >-
+        The token's audience must be one of APPLE_CLIENT_IDS. Apple shares the name only on the first
+        sign-in, so the app sends it. Accounts that hide their email are created without one.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [identity_token]
+              properties:
+                identity_token: { type: string }
+                display_name: { type: string, maxLength: 100 }
+      responses:
+        '200': { $ref: '#/components/responses/SignedIn' }
+        '401': { description: The token was rejected }
+        '503': { description: Apple sign-in is not configured on this server }
+  /auth/logout:
+    post:
+      summary: Sign out this device
+      description: Ends only the session in the Authorization header; succeeds if it was already gone.
+      security: []
+      responses:
+        '204': { description: Signed out }
   /cities/{city}/districts:
     get:
       summary: List a city's districts for the explore feed
@@ -268,7 +450,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
   /events:
     post:
-      summary: Create a scheduled event as the configured demo user
+      summary: Create a scheduled event as the signed-in user
       parameters:
         - { $ref: '#/components/parameters/ActivityID' }
         - { $ref: '#/components/parameters/ActivitySession' }
@@ -325,7 +507,7 @@ paths:
             text/plain:
               schema: { type: string }
         '503':
-          description: Demo user or scheduled status is unavailable
+          description: Scheduled status is unavailable
           content:
             text/plain:
               schema: { type: string }
@@ -333,7 +515,7 @@ paths:
   /events/{id}:
     patch:
       summary: Edit an upcoming scheduled event as its host
-      description: Updates title, start and capacity together. Place/type stay fixed. Uses DEMO_USER_ID and the shared event row lock; capacity cannot fall below the locked participant count. Automatic timestamps are database-owned. Actual changes atomically record event_edited with changed fields and a post-edit snapshot, alongside realtime publication. Unchanged retries record nothing; an intervening edit can make a repeated body a new change. No activity correlation headers or request receipts on this endpoint. Body limit 16 KiB.
+      description: Updates title, start and capacity together. Place/type stay fixed. Acts as the signed-in user and uses the shared event row lock; capacity cannot fall below the locked participant count. Automatic timestamps are database-owned. Actual changes atomically record event_edited with changed fields and a post-edit snapshot, alongside realtime publication. Unchanged retries record nothing; an intervening edit can make a repeated body a new change. No activity correlation headers or request receipts on this endpoint. Body limit 16 KiB.
       parameters:
         - name: id
           in: path
@@ -357,7 +539,7 @@ paths:
         '403': { description: Only the host can edit }
         '404': { description: Event not found }
         '409': { description: Event closed/started or capacity below participant count }
-        '503': { description: Demo user unavailable }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
     get:
       summary: Get an event including its participants
@@ -381,7 +563,7 @@ paths:
                       sequence: { type: string, pattern: '^(0|[1-9][0-9]*)$', description: Consistent event_details stream position }
                       viewer:
                         type: object
-                        description: Server-configured demo user; not authentication.
+                        description: The signed-in user.
                         required: [id, is_host, is_participant]
                         properties:
                           id: { type: string, format: uuid, nullable: true }
@@ -426,24 +608,24 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/HostSignupInsights' }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '403': { description: Current demo user is not the event host }
+        '403': { description: Signed-in user is not the event host }
         '404': { description: Event not found }
-        '503': { description: Demo user not configured }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
   /me:
     get:
-      summary: Load the configured demo user's basic profile
-      description: Uses the same server-owned DEMO_USER_ID as events and chat. No sign-in or user selection yet.
+      summary: Load the signed-in user's profile
+      description: The signed-in user's profile, including their email (null for Apple accounts that hide it).
       responses:
         '200':
           description: Saved profile
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Profile' }
-        '503': { description: Demo user not configured or missing from database }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
     patch:
-      summary: Update the configured demo user's display name
+      summary: Update the signed-in user's display name
       description: Trims surrounding whitespace; accepts 1–100 Unicode characters on one line. Cannot change ID or timestamps. Database preserves created_at and automatically refreshes updated_at. Repeating the same name is safe. Body limit 4 KiB.
       requestBody:
         required: true
@@ -462,13 +644,13 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Profile' }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '503': { description: Demo user not configured or missing from database }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
   /me/event-goal:
     put:
       summary: Set or turn off the current user's event goal
       description: |
-        Uses server-owned DEMO_USER_ID; callers cannot select a user. Both fields are
+        Acts as the signed-in user; callers cannot select a user. Both fields are
         required. Set a positive int32 target and weekly/monthly period, or both to null
         to turn the goal off. One active goal applies to the current and following periods;
         changing it does not create goal history. Repeating the same request is safe.
@@ -492,7 +674,7 @@ paths:
     get:
       summary: Load the current user's personal activity summary and history
       description: |
-        Uses the server-owned DEMO_USER_ID, as /me does; no caller-selected user.
+        Acts as the signed-in user, as /me does.
         Month uses the requested IANA timezone, default UTC, through the current time.
         Joined counts distinct non-host events by first known signup (activities plus
         current memberships); rejoining never adds another event or moves it to a later month.
@@ -533,7 +715,7 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
   /me/events:
     get:
-      summary: List events hosted or joined by the configured demo user
+      summary: List events hosted or joined by the signed-in user
       description: Independent of the map viewport. Upcoming means scheduled and future; Past includes cancelled, completed and elapsed events. Upcoming sorts by start ascending, Past by start descending, with ID as tie breaker. Pages contain at most 50 events. Offset pages reflect live data; refresh from offset zero after mutations.
       parameters:
         - name: section
@@ -557,7 +739,7 @@ paths:
                     items: { $ref: '#/components/schemas/EventSummary' }
                   next_offset: { type: integer, nullable: true }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '503': { description: Demo user unavailable }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
   /events/{id}/cancellation:
     parameters:
@@ -567,14 +749,14 @@ paths:
         schema: { type: string, format: uuid }
     put:
       summary: Cancel an upcoming event as its host
-      description: No request body. Uses the configured demo user. Locks the same event row as participation, verifies ownership, and changes status to the shared cancelled definition. Keeps the event and roster. Host retries on an already cancelled event succeed without another update. Completed or elapsed scheduled events cannot be cancelled. Atomically records event_cancelled with previous status and the cancellation snapshot, alongside the committed realtime event update; repeated cancellation records nothing. No activity correlation headers on this endpoint. No push notifications.
+      description: No request body. Acts as the signed-in user. Locks the same event row as participation, verifies ownership, and changes status to the shared cancelled definition. Keeps the event and roster. Host retries on an already cancelled event succeed without another update. Completed or elapsed scheduled events cannot be cancelled. Atomically records event_cancelled with previous status and the cancellation snapshot, alongside the committed realtime event update; repeated cancellation records nothing. No activity correlation headers on this endpoint. No push notifications.
       responses:
         '204': { description: Cancelled or already cancelled }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { description: Only the host may cancel }
         '404': { description: Event not found }
         '409': { description: Event is completed or has already started }
-        '503': { description: Demo user or cancelled status unavailable }
+        '503': { description: Cancelled status unavailable }
         '500': { $ref: '#/components/responses/ServerError' }
   /events/{id}/participation:
     parameters:
@@ -583,7 +765,7 @@ paths:
         required: true
         schema: { type: string, format: uuid }
     put:
-      summary: Join an event as the configured demo user
+      summary: Join an event as the signed-in user
       parameters:
         - { $ref: '#/components/parameters/ActivityID' }
         - { $ref: '#/components/parameters/ActivitySession' }
@@ -594,10 +776,10 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { description: Event not found }
         '409': { description: Event is full or closed for new joins }
-        '503': { description: Demo user unavailable }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
-      summary: Leave an event as the configured demo user
+      summary: Leave an event as the signed-in user
       parameters:
         - { $ref: '#/components/parameters/ActivityID' }
         - { $ref: '#/components/parameters/ActivitySession' }
@@ -608,7 +790,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { description: Event not found }
         '409': { description: Host cannot leave their event }
-        '503': { description: Demo user unavailable }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
   /events/{id}/messages:
     parameters:
@@ -617,7 +799,7 @@ paths:
         required: true
         schema: { type: string, format: uuid }
     get:
-      summary: Read participant chat as the configured demo user
+      summary: Read participant chat as the signed-in user
       description: Current participants only, including host. Cancelled/completed history stays readable. Latest 50 by default; before reads older pages, after reads catch-up pages. All pages return oldest first. Use one cursor only. For after, advance using the last message until has_more is false. Leaving removes access but retains history.
       parameters:
         - name: after_sequence
@@ -679,6 +861,22 @@ paths:
         '503': { description: Demo identity unavailable }
         '500': { $ref: '#/components/responses/ServerError' }
 components:
+  securitySchemes:
+    session:
+      type: http
+      scheme: bearer
+      description: Session token returned by sign-in. Valid 90 days unless signed out or reset.
+  requestBodies:
+    EmailOnly:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [email]
+            properties:
+              email: { type: string, format: email }
   parameters:
     CitySlug:
       name: city
@@ -706,6 +904,34 @@ components:
       in: header
       schema: { type: string, format: uuid }
   responses:
+    Unauthorized:
+      description: No valid session; sign in again
+      content:
+        text/plain:
+          schema: { type: string }
+    AuthProblem:
+      description: Invalid email, password, name or code, with a message to show
+      content:
+        text/plain:
+          schema: { type: string }
+    SignedIn:
+      description: Signed in; keep the token in secure storage
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [token, is_new_user, user]
+            properties:
+              token: { type: string }
+              is_new_user: { type: boolean }
+              user:
+                type: object
+                required: [id, display_name, username, email]
+                properties:
+                  id: { type: string, format: uuid }
+                  display_name: { type: string }
+                  username: { type: string, nullable: true }
+                  email: { type: string, format: email, nullable: true }
     BadRequest:
       description: Invalid ID, bounds, event type or creation fields
       content:
@@ -870,10 +1096,12 @@ components:
         next_offset: { type: integer, nullable: true, minimum: 0 }
     Profile:
       type: object
-      required: [id, display_name, created_at, updated_at]
+      required: [id, display_name, username, email, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         display_name: { type: string }
+        username: { type: string, nullable: true, description: Null for demo users }
+        email: { type: string, format: email, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     Message:

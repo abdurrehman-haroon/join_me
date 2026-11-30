@@ -55,7 +55,7 @@ func TestParticipantMessages(t *testing.T) {
 	}
 	var user pgtype.UUID
 	user.Scan("20000000-0000-4000-8000-000000000001")
-	handler := Handler{Queries: database.New(pool), Pool: pool, DemoUserID: user}
+	handler := Handler{Queries: database.New(pool), Pool: pool}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /events/{id}/messages", handler.Messages)
 	mux.HandleFunc("POST /events/{id}/messages", handler.Messages)
@@ -70,7 +70,7 @@ func TestParticipantMessages(t *testing.T) {
 			request.Header.Set("X-Activity-Session", "70000000-0000-4000-8000-000000000002")
 			request.Header.Set("X-Activity-Interaction", "70000000-0000-4000-8000-000000000003")
 		}
-		mux.ServeHTTP(response, request)
+		mux.ServeHTTP(response, signedIn(request, user))
 		if response.Code != want {
 			t.Fatalf("%s %s: got %d want %d: %s", method, path, response.Code, want, response.Body.String())
 		}
@@ -85,7 +85,7 @@ func TestParticipantMessages(t *testing.T) {
 	replayed.Header.Set("X-Activity-Session", "70000000-0000-4000-8000-000000000005")
 	replayed.Header.Set("X-Activity-Interaction", "70000000-0000-4000-8000-000000000006")
 	replayedReply := httptest.NewRecorder()
-	mux.ServeHTTP(replayedReply, replayed)
+	mux.ServeHTTP(replayedReply, signedIn(replayed, user))
 	if replayedReply.Code != 204 {
 		t.Fatalf("accepted retry with later context: %d", replayedReply.Code)
 	}
@@ -123,7 +123,7 @@ func TestParticipantMessages(t *testing.T) {
 	partial := httptest.NewRequest("POST", path, strings.NewReader(body))
 	partial.Header.Set("X-Activity-Session", "70000000-0000-4000-8000-000000000002")
 	partialReply := httptest.NewRecorder()
-	mux.ServeHTTP(partialReply, partial)
+	mux.ServeHTTP(partialReply, signedIn(partial, user))
 	if partialReply.Code != 400 {
 		t.Fatalf("partial tracking headers: %d", partialReply.Code)
 	}
@@ -164,7 +164,7 @@ func TestParticipantMessages(t *testing.T) {
 	for range 2 {
 		go func() {
 			response := httptest.NewRecorder()
-			mux.ServeHTTP(response, httptest.NewRequest("POST", path, strings.NewReader(concurrentBody)))
+			mux.ServeHTTP(response, signedIn(httptest.NewRequest("POST", path, strings.NewReader(concurrentBody)), user))
 			statuses <- response.Code
 		}()
 	}

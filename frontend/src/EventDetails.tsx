@@ -19,6 +19,7 @@ import EventForm from "./EventForm";
 import EventChat from "./EventChat";
 import HostSignupInsights from "./HostSignupInsights";
 import { ShareButtons, useShareEvent } from "./share";
+import { apiFetch } from "./api";
 
 type Person = { id: string; display_name: string };
 export type EventSummary = {
@@ -178,7 +179,7 @@ export default function EventDetails({
     mutationController.current = controller;
     const timeout = setTimeout(() => controller.abort(), 12000);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${apiURL}/events/${id}/${cancel ? "cancellation" : "participation"}`,
         {
           method: cancel || !event.viewer.is_participant ? "PUT" : "DELETE",
@@ -217,7 +218,7 @@ export default function EventDetails({
     const timeout = setTimeout(() => controller.abort(), 12000);
     async function loadEvent() {
       try {
-        const response = await fetch(`${apiURL}/events/${id}`, {
+        const response = await apiFetch(`${apiURL}/events/${id}`, {
           signal: controller.signal,
         });
         if (response.status === 404) {

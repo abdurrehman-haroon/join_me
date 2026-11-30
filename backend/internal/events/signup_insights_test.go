@@ -17,15 +17,15 @@ import (
 // Reuse the isolated activity-test database; no fixtures touch application data.
 func testSignupInsights(t *testing.T, pool *pgxpool.Pool, host, player pgtype.UUID) {
 	ctx := context.Background()
-	handler := Handler{Queries: database.New(pool), DemoUserID: host}
+	handler := Handler{Queries: database.New(pool)}
 	var secondPlayer pgtype.UUID
 	secondPlayer.Scan("20000000-0000-4000-8000-000000000003")
-	call := func(handler Handler, id string, want int) map[string]json.RawMessage {
+	call := func(user pgtype.UUID, id string, want int) map[string]json.RawMessage {
 		t.Helper()
 		request := httptest.NewRequest("GET", "/events/"+id+"/signup-insights", nil)
 		request.SetPathValue("id", id)
 		response := httptest.NewRecorder()
-		handler.SignupInsights(response, request)
+		handler.SignupInsights(response, signedIn(request, user))
 		if response.Code != want {
 			t.Fatalf("status %d, want %d: %s", response.Code, want, response.Body.String())
 		}
@@ -77,16 +77,16 @@ func testSignupInsights(t *testing.T, pool *pgxpool.Pool, host, player pgtype.UU
 
 	eventID, createdAt := create(3)
 	add(eventID, "event_created", host, createdAt, 1, 3, `{}`)
-	empty := call(handler, eventID, 200)
+	empty := call(host, eventID, 200)
 	for _, key := range []string{"first_signup_at", "first_signup_seconds", "first_full_at", "first_full_seconds", "first_full_reason"} {
 		assert(empty, key, "null")
 	}
 	assert(empty, "unique_players_joined", "0")
 	assert(empty, "history_complete", "true")
-	call(handler, "bad-id", 400)
-	call(Handler{}, eventID, 503)
-	call(Handler{Queries: database.New(pool), DemoUserID: player}, eventID, 403)
-	call(handler, "90000000-0000-4000-8000-000000000099", 404)
+	call(host, "bad-id", 400)
+	call(pgtype.UUID{}, eventID, 401)
+	call(player, eventID, 403)
+	call(host, "90000000-0000-4000-8000-000000000099", 404)
 
 	add(eventID, "participation_joined", player, createdAt.Add(12*time.Minute), 2, 3, `{}`)
 	add(eventID, "participation_left", player, createdAt.Add(13*time.Minute), 1, 3, `{}`)
@@ -100,7 +100,7 @@ func testSignupInsights(t *testing.T, pool *pgxpool.Pool, host, player pgtype.UU
 	add(eventID, "event_viewed", player, createdAt.Add(time.Minute), 3, 3, `{}`)
 	otherID, otherAt := create(2)
 	add(otherID, "participation_joined", secondPlayer, otherAt, 2, 2, `{}`)
-	summary := call(handler, eventID, 200)
+	summary := call(host, eventID, 200)
 	assert(summary, "unique_players_joined", "2")
 	assert(summary, "unique_players_left", "1")
 	assert(summary, "first_signup_seconds", "720")
@@ -114,20 +114,20 @@ func testSignupInsights(t *testing.T, pool *pgxpool.Pool, host, player pgtype.UU
 	reducedID, reducedAt := create(4)
 	add(reducedID, "event_created", host, reducedAt, 1, 4, `{}`)
 	add(reducedID, "event_edited", host, reducedAt.Add(time.Minute), 1, 1, `{"capacity":{"before":4,"after":1}}`)
-	reduced := call(handler, reducedID, 200)
+	reduced := call(host, reducedID, 200)
 	assert(reduced, "first_full_reason", `"capacity_reduction"`)
 	assert(reduced, "first_full_seconds", "60")
 	assert(reduced, "unique_players_joined", "0")
 
 	singleID, singleAt := create(1)
 	add(singleID, "event_created", host, singleAt, 1, 1, `{}`)
-	initial := call(handler, singleID, 200)
+	initial := call(host, singleID, 200)
 	assert(initial, "first_full_reason", `"initial_capacity"`)
 	assert(initial, "first_full_seconds", "0")
 
 	legacyID, _ := create(4)
 	exec(`INSERT INTO event_participants(event_id,user_id) VALUES ($1,$2)`, legacyID, player)
-	legacy := call(handler, legacyID, 200)
+	legacy := call(host, legacyID, 200)
 	assert(legacy, "history_complete", "false")
 	assert(legacy, "unique_players_joined", "1")
 	if string(legacy["first_signup_at"]) == "null" {
@@ -137,13 +137,13 @@ func testSignupInsights(t *testing.T, pool *pgxpool.Pool, host, player pgtype.UU
 	// An older signup can be known only through a later leave.
 	exec(`DELETE FROM event_participants WHERE event_id=$1 AND user_id=$2`, legacyID, player)
 	add(legacyID, "participation_left", player, time.Now(), 1, 4, `{}`)
-	legacy = call(handler, legacyID, 200)
+	legacy = call(host, legacyID, 200)
 	assert(legacy, "unique_players_joined", "1")
 	assert(legacy, "unique_players_left", "1")
 	assert(legacy, "first_signup_at", "null")
 	// Cancellation/elapsed status does not erase historical insights.
 	exec(`UPDATE events SET status_id='10000000-0000-4000-8000-000000000002' WHERE id=$1`, eventID)
-	assert(call(handler, eventID, 200), "first_full_seconds", "1200")
+	assert(call(host, eventID, 200), "first_full_seconds", "1200")
 	var eventUUID pgtype.UUID
 	eventUUID.Scan(eventID)
 	shared, err := database.New(pool).GetEvent(ctx, database.GetEventParams{ID: eventUUID, ViewerID: player})

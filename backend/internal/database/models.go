@@ -211,6 +211,90 @@ func (ns NullAreaType) Value() (driver.Value, error) {
 	return string(ns.AreaType), nil
 }
 
+type AuthProvider string
+
+const (
+	AuthProviderGoogle AuthProvider = "google"
+	AuthProviderApple  AuthProvider = "apple"
+)
+
+func (e *AuthProvider) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AuthProvider(s)
+	case string:
+		*e = AuthProvider(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AuthProvider: %T", src)
+	}
+	return nil
+}
+
+type NullAuthProvider struct {
+	AuthProvider AuthProvider
+	Valid        bool // Valid is true if AuthProvider is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAuthProvider) Scan(value interface{}) error {
+	if value == nil {
+		ns.AuthProvider, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AuthProvider.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAuthProvider) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AuthProvider), nil
+}
+
+type EmailCodePurpose string
+
+const (
+	EmailCodePurposeVerifyEmail   EmailCodePurpose = "verify_email"
+	EmailCodePurposeResetPassword EmailCodePurpose = "reset_password"
+)
+
+func (e *EmailCodePurpose) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = EmailCodePurpose(s)
+	case string:
+		*e = EmailCodePurpose(s)
+	default:
+		return fmt.Errorf("unsupported scan type for EmailCodePurpose: %T", src)
+	}
+	return nil
+}
+
+type NullEmailCodePurpose struct {
+	EmailCodePurpose EmailCodePurpose
+	Valid            bool // Valid is true if EmailCodePurpose is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullEmailCodePurpose) Scan(value interface{}) error {
+	if value == nil {
+		ns.EmailCodePurpose, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.EmailCodePurpose.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullEmailCodePurpose) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.EmailCodePurpose), nil
+}
+
 type EventGoalPeriod string
 
 const (
@@ -590,6 +674,28 @@ type Area struct {
 	SortOrder int32
 }
 
+type AuthIdentity struct {
+	ID        pgtype.UUID
+	UserID    pgtype.UUID
+	Provider  AuthProvider
+	Subject   string
+	Email     pgtype.Text
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type EmailCode struct {
+	ID             pgtype.UUID
+	Email          string
+	Purpose        EmailCodePurpose
+	CodeHash       []byte
+	ExpiresAt      pgtype.Timestamptz
+	FailedAttempts int32
+	ConsumedAt     pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
 type Event struct {
 	ID        pgtype.UUID
 	HostID    pgtype.UUID
@@ -676,6 +782,17 @@ type RealtimeStream struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+type Session struct {
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	TokenHash  []byte
+	ExpiresAt  pgtype.Timestamptz
+	RevokedAt  pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type Status struct {
 	ID             pgtype.UUID
 	StatusableType StatusableType
@@ -692,4 +809,8 @@ type User struct {
 	DisplayName     string
 	EventGoalTarget pgtype.Int4
 	EventGoalPeriod NullEventGoalPeriod
+	Email           pgtype.Text
+	EmailVerifiedAt pgtype.Timestamptz
+	PasswordHash    pgtype.Text
+	Username        pgtype.Text
 }

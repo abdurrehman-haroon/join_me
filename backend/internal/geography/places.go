@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"joinme/backend/internal/auth"
 	"joinme/backend/internal/database"
 )
 
@@ -31,7 +32,7 @@ func (handler Handler) ListPickerPlaces(w http.ResponseWriter, request *http.Req
 	places, err := handler.Queries.ListPickerPlaces(request.Context(), database.ListPickerPlacesParams{
 		CitySlug:     citySlug,
 		WindowEndsAt: pgtype.Timestamptz{Time: time.Now().Add(exploreWindow), Valid: true},
-		ViewerID:     handler.DemoUserID,
+		ViewerID:     auth.UserID(request.Context()),
 	})
 	if err != nil {
 		log.Printf("list picker places: %v", err)
@@ -65,7 +66,7 @@ func (handler Handler) SearchPlaces(w http.ResponseWriter, request *http.Request
 		http.Error(w, "q must be 1 to 100 characters on one line", http.StatusBadRequest)
 		return
 	}
-	params := database.SearchPlacesParams{Query: query, CitySlug: citySlug, ResultLimit: defaultSearchLimit, ViewerID: handler.DemoUserID}
+	params := database.SearchPlacesParams{Query: query, CitySlug: citySlug, ResultLimit: defaultSearchLimit, ViewerID: auth.UserID(request.Context())}
 	if raw := values.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
 		if err != nil || limit < 1 || limit > maxSearchLimit {
@@ -113,7 +114,7 @@ func (handler Handler) PlacesNear(w http.ResponseWriter, request *http.Request) 
 		return
 	}
 	results, err := handler.Queries.PlacesNear(request.Context(), database.PlacesNearParams{
-		Lng: lng, Lat: lat, CitySlug: citySlug, Query: query, ViewerID: handler.DemoUserID,
+		Lng: lng, Lat: lat, CitySlug: citySlug, Query: query, ViewerID: auth.UserID(request.Context()),
 	})
 	if err != nil {
 		log.Printf("places near: %v", err)

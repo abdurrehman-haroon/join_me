@@ -7,23 +7,25 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"joinme/backend/internal/auth"
 	"joinme/backend/internal/database"
 )
 
 // SignupInsights is private to the server-configured host, never part of shared realtime payloads.
 func (handler Handler) SignupInsights(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	w.Header().Set("Cache-Control", "no-store")
 	var eventID pgtype.UUID
 	if err := eventID.Scan(request.PathValue("id")); err != nil || !eventID.Valid {
 		http.Error(w, "invalid event ID", 400)
 		return
 	}
-	if !handler.DemoUserID.Valid {
-		http.Error(w, "demo user is not configured", 503)
+	if !viewer.Valid {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
 		return
 	}
 	insights, err := handler.Queries.GetHostSignupInsights(request.Context(), database.GetHostSignupInsightsParams{
-		EventID: eventID, UserID: handler.DemoUserID,
+		EventID: eventID, UserID: viewer,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "event not found", 404)
