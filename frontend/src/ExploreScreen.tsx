@@ -63,7 +63,7 @@ import {
   type Coordinates,
 } from "./exploreMap";
 import { apiFetch, apiURL } from "./api";
-import { night } from "./StarryNightSky";
+import { night } from "./night";
 
 type AreaReference = { id: string; name: string; slug: string };
 type DistrictSummary = AreaReference & {

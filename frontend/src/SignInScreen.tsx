@@ -26,7 +26,8 @@ import {
 import { apiURL } from "./api";
 import { useAuth, type SignedInUser } from "./auth";
 import { explore } from "./ExploreCards";
-import StarryNightSky, { night, useSkyInputs } from "./StarryNightSky";
+import { night } from "./night";
+import StarryNightSky, { useSkyInputs } from "./StarryNightSky";
 import WelcomeScene, { tourStops, type TourStop } from "./WelcomeScene";
 
 // Signing up and in: the welcome card with Google, Apple and email; email sign-up with

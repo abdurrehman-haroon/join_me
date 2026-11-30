@@ -8,7 +8,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import type { EventSummary } from "./EventDetails";
-import { night } from "./StarryNightSky";
+import { night } from "./night";
 
 // The Lahore prototype's palette and type (design/lahore-skin/style.css).
 export const explore = {
