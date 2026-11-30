@@ -93,17 +93,6 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Creat
 	return i, err
 }
 
-const demoUserExists = `-- name: DemoUserExists :one
-SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)
-`
-
-func (q *Queries) DemoUserExists(ctx context.Context, id pgtype.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, demoUserExists, id)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const getCancelledEventStatus = `-- name: GetCancelledEventStatus :one
 SELECT id FROM status WHERE statusable_type = 'event' AND slug = 'cancelled'
 `

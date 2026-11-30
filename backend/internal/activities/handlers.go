@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"joinme/backend/internal/auth"
 	"joinme/backend/internal/database"
 )
 
@@ -77,8 +78,7 @@ func RecordOutcome(ctx context.Context, queries *database.Queries, actor, eventI
 }
 
 type Handler struct {
-	Queries    *database.Queries
-	DemoUserID pgtype.UUID
+	Queries *database.Queries
 }
 
 type clientActivity struct {
@@ -95,6 +95,7 @@ type clientActivity struct {
 }
 
 func (handler Handler) Ingest(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	var input struct {
 		ActorID    pgtype.UUID       `json:"actor_id"`
 		Activities []json.RawMessage `json:"activities"`
@@ -110,12 +111,7 @@ func (handler Handler) Ingest(w http.ResponseWriter, request *http.Request) {
 		http.Error(w, "expected one JSON object", 400)
 		return
 	}
-	exists, err := handler.Queries.DemoUserExists(request.Context(), handler.DemoUserID)
-	if err != nil || !exists {
-		http.Error(w, "activity identity unavailable", 503)
-		return
-	}
-	if !input.ActorID.Valid || input.ActorID != handler.DemoUserID {
+	if !input.ActorID.Valid || input.ActorID != viewer {
 		http.Error(w, "activity queue belongs to a different identity", 409)
 		return
 	}
@@ -150,7 +146,7 @@ func (handler Handler) Ingest(w http.ResponseWriter, request *http.Request) {
 			source = database.NullActivitySource{ActivitySource: *activity.Source, Valid: true}
 		}
 		params := database.InsertActivityParams{
-			ID: activity.ID, Action: activity.Action, UserID: handler.DemoUserID, SessionID: activity.SessionID,
+			ID: activity.ID, Action: activity.Action, UserID: viewer, SessionID: activity.SessionID,
 			InteractionID: activity.InteractionID, InteractionStep: step,
 			TrackableType: trackable,
 			TrackableID:   activity.TrackableID, Source: source,

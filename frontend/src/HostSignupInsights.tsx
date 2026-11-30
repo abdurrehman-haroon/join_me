@@ -6,6 +6,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { apiFetch } from "./api";
 
 type SignupInsights = {
   history_complete: boolean;
@@ -54,7 +55,7 @@ export default function HostSignupInsights({
     const timeout = setTimeout(() => controller.abort(), 12000);
     async function load() {
       try {
-        const response = await fetch(
+        const response = await apiFetch(
           `${apiURL}/events/${eventID}/signup-insights`,
           { signal: controller.signal },
         );

@@ -9,8 +9,8 @@ import {
   View,
 } from "react-native";
 import EventDetails, { type EventSummary } from "./EventDetails";
+import { apiFetch, apiURL } from "./api";
 
-const apiURL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8080";
 type EventPage = { events: EventSummary[]; next_offset: number | null };
 
 function EventSection({
@@ -32,7 +32,7 @@ function EventSection({
     const timeout = setTimeout(() => controller.abort(), 12000);
     async function load() {
       try {
-        const response = await fetch(
+        const response = await apiFetch(
           `${apiURL}/me/events?section=${section}&offset=${offset}`,
           { signal: controller.signal },
         );

@@ -57,7 +57,11 @@ export class RealtimeClient {
   private heartbeat?: ReturnType<typeof setInterval>;
   private lastPong = 0;
 
-  constructor(private apiURL: string) {}
+  // authHeaders() returns the signed-in session's Authorization header for each connection.
+  constructor(
+    private apiURL: string,
+    private authHeaders: () => Record<string, string> = () => ({}),
+  ) {}
 
   getStatus = () => this.status;
   watchStatus = (listener: () => void) => {
@@ -149,7 +153,15 @@ export class RealtimeClient {
       this.setStatus(this.failures ? "reconnecting" : "connecting");
     let socket: WebSocket;
     try {
-      socket = new WebSocket(`${this.apiURL.replace(/^http/, "ws")}/ws`);
+      // React Native's WebSocket accepts headers as a third argument (not in the web API).
+      const NativeWebSocket = WebSocket as unknown as new (
+        url: string,
+        protocols: string[] | undefined,
+        options: { headers: Record<string, string> },
+      ) => WebSocket;
+      socket = new NativeWebSocket(`${this.apiURL.replace(/^http/, "ws")}/ws`, undefined, {
+        headers: this.authHeaders(),
+      });
     } catch {
       this.scheduleReconnect();
       return;
@@ -295,6 +307,7 @@ export class RealtimeClient {
       try {
         const params = `target_type=${entry.type}&target_id=${encodeURIComponent(entry.id)}${entry.cursor ? `&after=${entry.cursor}` : ""}`;
         const response = await fetch(`${this.apiURL}/realtime?${params}`, {
+          headers: this.authHeaders(),
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;

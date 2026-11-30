@@ -15,12 +15,55 @@ export const mapStyleURL =
   process.env.EXPO_PUBLIC_MAP_STYLE_URL ??
   "https://tiles.openfreemap.org/styles/liberty";
 
-// Mirrors design/lahore-skin/skin.js: the prototype's warm palette applied to
-// OpenFreeMap's style before the map loads, with shop and POI labels hidden.
+// Map colours. "day" mirrors design/lahore-skin/skin.js (the prototype's warm palette);
+// "night" is the Starry Night skin of the sign-in screen and Explore
+// (design/starry-night/README.md): a dark blue city where some buildings glow like lit
+// windows and the main roads are faint gold threads.
+const skins = {
+  day: {
+    background: "#EEE9D9",
+    extrusion: "#DDCBAE" as unknown,
+    water: "#A8C7BE",
+    green: "#C4CDAE",
+    building: "#DFCEB1",
+    road: "#FAF6E9",
+    mainRoad: "#FAF6E9",
+    casing: "#D6D5BD",
+    text: "#64715B",
+    textHalo: "#F5EFDF",
+  },
+  night: {
+    background: "#0E1B3D",
+    // About one building in six is lit, picked by its ID so it stays lit as the map moves.
+    // A building without an ID stays dark.
+    extrusion: [
+      "match",
+      ["%", ["to-number", ["coalesce", ["id"], 1]], 6],
+      0,
+      "#C9A24A",
+      ["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 6], 0, "#22346A", 40, "#3A5592"],
+    ] as unknown,
+    water: "#123B5E",
+    green: "#14304A",
+    building: "#1C2D5E",
+    road: "#24386B",
+    mainRoad: "#B8964A",
+    casing: "#16244C",
+    text: "#E3DAB8",
+    textHalo: "#0E1B3D",
+  },
+};
+
+export type MapSkin = keyof typeof skins;
+
+// Applies a skin to OpenFreeMap's style before the map loads, with shop and POI
+// labels hidden.
 export async function loadSkinnedMapStyle(
   styleURL: string,
   signal: AbortSignal,
+  skin: MapSkin = "day",
 ): Promise<StyleSpecification> {
+  const colours = skins[skin];
   const response = await fetch(styleURL, { signal });
   if (!response.ok)
     throw new Error(`Map style request failed (${response.status})`);
@@ -30,20 +73,20 @@ export async function loadSkinnedMapStyle(
       "source-layer" in layer ? (layer["source-layer"] ?? "") : "";
     const name = `${layer.id} ${sourceLayer}`.toLowerCase();
     if (layer.type === "background") {
-      layer.paint = { ...layer.paint, "background-color": "#EEE9D9" };
+      layer.paint = { ...layer.paint, "background-color": colours.background };
     } else if (layer.type === "fill-extrusion") {
       layer.paint = {
         ...layer.paint,
-        "fill-extrusion-color": "#DDCBAE",
+        "fill-extrusion-color": colours.extrusion as string,
         "fill-extrusion-opacity": 0.96,
       };
     } else if (layer.type === "fill") {
       if (/water/.test(name))
-        layer.paint = { ...layer.paint, "fill-color": "#A8C7BE" };
+        layer.paint = { ...layer.paint, "fill-color": colours.water };
       else if (/park|grass|wood|landcover|landuse/.test(name))
-        layer.paint = { ...layer.paint, "fill-color": "#C4CDAE" };
+        layer.paint = { ...layer.paint, "fill-color": colours.green };
       else if (/building/.test(name))
-        layer.paint = { ...layer.paint, "fill-color": "#DFCEB1" };
+        layer.paint = { ...layer.paint, "fill-color": colours.building };
     } else if (
       layer.type === "line" &&
       /road|transportation/.test(name) &&
@@ -51,13 +94,17 @@ export async function loadSkinnedMapStyle(
     ) {
       layer.paint = {
         ...layer.paint,
-        "line-color": /casing/.test(name) ? "#D6D5BD" : "#FAF6E9",
+        "line-color": /casing/.test(name)
+          ? colours.casing
+          : /motorway|trunk|primary/.test(name)
+            ? colours.mainRoad
+            : colours.road,
       };
     } else if (layer.type === "symbol" && layer.layout?.["text-field"]) {
       layer.paint = {
         ...layer.paint,
-        "text-color": "#64715B",
-        "text-halo-color": "#F5EFDF",
+        "text-color": colours.text,
+        "text-halo-color": colours.textHalo,
       };
       if (/poi/.test(name))
         layer.layout = { ...layer.layout, visibility: "none" };

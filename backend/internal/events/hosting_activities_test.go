@@ -92,11 +92,11 @@ func testHostingActivities(t *testing.T, pool *pgxpool.Pool, call func(string, s
 	}
 
 	// Unauthorized, invalid and capacity-conflicting edits add no history.
-	guest := Handler{Queries: database.New(pool), Pool: pool, DemoUserID: attendee}
+	guest := Handler{Queries: database.New(pool), Pool: pool}
 	request := httptest.NewRequest("PATCH", path, strings.NewReader(edit))
 	request.SetPathValue("id", created.ID)
 	denied := httptest.NewRecorder()
-	guest.UpdateEvent(denied, request)
+	guest.UpdateEvent(denied, signedIn(request, attendee))
 	if denied.Code != 403 {
 		t.Fatalf("non-host edit: %d", denied.Code)
 	}
@@ -146,7 +146,7 @@ func testHostingActivities(t *testing.T, pool *pgxpool.Pool, call func(string, s
 	request = httptest.NewRequest("PUT", path+"/cancellation", nil)
 	request.SetPathValue("id", created.ID)
 	denied = httptest.NewRecorder()
-	guest.CancelEvent(denied, request)
+	guest.CancelEvent(denied, signedIn(request, attendee))
 	if denied.Code != 403 {
 		t.Fatalf("non-host cancellation: %d", denied.Code)
 	}

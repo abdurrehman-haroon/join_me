@@ -30,7 +30,8 @@
         {
           "locationWhenInUsePermission": "Join Me uses your location to show places near you when you pick where to meet. It is never saved."
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "scheme": "joinme"
   }

@@ -25,8 +25,8 @@ func TestActivityParameters(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	Handler{}.Activity(response, httptest.NewRequest("GET", "/me/activity", nil))
-	if response.Code != 503 {
-		t.Fatalf("unconfigured identity: %d", response.Code)
+	if response.Code != 401 {
+		t.Fatalf("not signed in: %d", response.Code)
 	}
 }
 
@@ -61,11 +61,11 @@ func TestPersonalActivity(t *testing.T) {
 	}
 	var actor pgtype.UUID
 	actor.Scan("20000000-0000-4000-8000-000000000001")
-	handler := Handler{Queries: database.New(pool), DemoUserID: actor}
+	handler := Handler{Queries: database.New(pool)}
 	call := func(query string, want int) map[string]json.RawMessage {
 		t.Helper()
 		response := httptest.NewRecorder()
-		handler.Activity(response, httptest.NewRequest("GET", "/me/activity?"+query, nil))
+		handler.Activity(response, signedIn(httptest.NewRequest("GET", "/me/activity?"+query, nil), actor))
 		if response.Code != want {
 			t.Fatalf("%s: %d %s", query, response.Code, response.Body.String())
 		}
@@ -80,7 +80,7 @@ func TestPersonalActivity(t *testing.T) {
 		}
 		return result
 	}
-	call("period=all", 503)
+	call("period=all", 401)
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		if _, err := pool.Exec(ctx, sql, args...); err != nil {

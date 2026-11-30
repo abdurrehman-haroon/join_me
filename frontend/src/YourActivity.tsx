@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import EventDetails from "./EventDetails";
 import JoinerProgress, { type ParticipationProgress } from "./JoinerProgress";
+import { apiFetch, apiURL } from "./api";
 
 type HistoryEntry = {
   entry_id: string;
@@ -36,7 +37,6 @@ type ActivitySummary = {
   history: HistoryEntry[];
   next_offset: number | null;
 };
-const apiURL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8080";
 const actionLabels = {
   event_created: "Hosted",
   participation_joined: "Joined",
@@ -80,7 +80,7 @@ export default function YourActivity() {
       try {
         const timezone =
           Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-        const response = await fetch(
+        const response = await apiFetch(
           `${apiURL}/me/activity?period=${period}&timezone=${encodeURIComponent(timezone)}&offset=${offset}`,
           { signal: controller.signal },
         );

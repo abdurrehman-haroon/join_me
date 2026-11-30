@@ -14,8 +14,6 @@ import (
 
 type Handler struct {
 	Queries *database.Queries
-	// The viewer, until sign-in: their private places show in the picker.
-	DemoUserID pgtype.UUID
 }
 
 // Explore pages count events in the coming week, so "things happening" stays

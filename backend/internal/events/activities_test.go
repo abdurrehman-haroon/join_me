@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"joinme/backend/internal/activities"
+	"joinme/backend/internal/auth"
 	"joinme/backend/internal/database"
 	"joinme/backend/migrations"
 	"net/http"
@@ -52,14 +53,17 @@ func TestActivitiesAndSafeCreation(t *testing.T) {
 	host.Scan("20000000-0000-4000-8000-000000000001")
 	attendee.Scan("20000000-0000-4000-8000-000000000002")
 	queries := database.New(pool)
-	handler := Handler{Queries: queries, Pool: pool, DemoUserID: host}
+	handler := Handler{Queries: queries, Pool: pool}
+	// The host creates and edits; the attendee joins and leaves.
+	asHost := func(next http.HandlerFunc) http.Handler { return auth.AsUser(host, next) }
+	asAttendee := func(next http.HandlerFunc) http.Handler { return auth.AsUser(attendee, next) }
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /events", handler.CreateEvent)
-	mux.HandleFunc("PATCH /events/{id}", handler.UpdateEvent)
-	mux.HandleFunc("PUT /events/{id}/cancellation", handler.CancelEvent)
-	mux.HandleFunc("PUT /events/{id}/participation", Handler{Queries: queries, Pool: pool, DemoUserID: attendee}.ChangeParticipation)
-	mux.HandleFunc("DELETE /events/{id}/participation", Handler{Queries: queries, Pool: pool, DemoUserID: attendee}.ChangeParticipation)
-	mux.HandleFunc("POST /activities", activities.Handler{Queries: queries, DemoUserID: host}.Ingest)
+	mux.Handle("POST /events", asHost(handler.CreateEvent))
+	mux.Handle("PATCH /events/{id}", asHost(handler.UpdateEvent))
+	mux.Handle("PUT /events/{id}/cancellation", asHost(handler.CancelEvent))
+	mux.Handle("PUT /events/{id}/participation", asAttendee(handler.ChangeParticipation))
+	mux.Handle("DELETE /events/{id}/participation", asAttendee(handler.ChangeParticipation))
+	mux.Handle("POST /activities", asHost(activities.Handler{Queries: queries}.Ingest))
 	call := func(method, path, body, key string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(method, path, strings.NewReader(body))
 		if key != "" {

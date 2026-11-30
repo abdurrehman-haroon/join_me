@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { explore as theme } from "./ExploreCards";
 import { formatDistance, type LngLat } from "./location";
+import { apiFetch } from "./api";
 
 // The kinds people can pick; anything else is typed and stored as written.
 export const approvedKinds: [string, string][] = [
@@ -116,7 +117,7 @@ export default function PinSheet({
     if (typed.length < 2) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetch(
+      apiFetch(
         `${apiURL}/cities/${citySlug}/places/nearby?lng=${coordinates[0]}&lat=${coordinates[1]}&q=${encodeURIComponent(typed)}`,
         { signal: controller.signal },
       )

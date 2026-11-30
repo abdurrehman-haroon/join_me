@@ -20,14 +20,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"joinme/backend/internal/activities"
+	"joinme/backend/internal/auth"
 	"joinme/backend/internal/database"
 	"joinme/backend/internal/osmplaces"
 )
 
 type Handler struct {
-	Queries    *database.Queries
-	DemoUserID pgtype.UUID
-	Pool       *pgxpool.Pool
+	Queries *database.Queries
+	Pool    *pgxpool.Pool
 	// New events one person may create per Lahore day; 0 means no limit.
 	DailyEventLimit int
 }
@@ -75,6 +75,7 @@ func (place *newPlace) validate() error {
 }
 
 func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	tracking, trackingErr := activities.ReadRequestContext(request)
 	if trackingErr != nil {
 		http.Error(w, trackingErr.Error(), 400)
@@ -140,8 +141,8 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 		}
 	}
 	// Host and initial status are server-owned; sign-in replaces this demo identity later.
-	if !handler.DemoUserID.Valid {
-		http.Error(w, "demo user is not configured", http.StatusServiceUnavailable)
+	if !viewer.Valid {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
 		return
 	}
 	statusID, err := handler.Queries.GetScheduledEventStatus(request.Context())
@@ -175,7 +176,7 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 				RequestHash string `json:"request_hash"`
 			}
 			json.Unmarshal(saved.Details, &details)
-			if saved.UserID != handler.DemoUserID || saved.Action != database.ActivityActionEventCreated || details.RequestHash != requestHash || saved.InteractionID != tracking.InteractionID || saved.SessionID != tracking.SessionID {
+			if saved.UserID != viewer || saved.Action != database.ActivityActionEventCreated || details.RequestHash != requestHash || saved.InteractionID != tracking.InteractionID || saved.SessionID != tracking.SessionID {
 				http.Error(w, "creation request ID already used with different content", 409)
 				return
 			}
@@ -198,11 +199,11 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 	}
 	if handler.DailyEventLimit > 0 {
 		// One person's creations run one at a time, so two at once cannot both slip under the limit.
-		if err = queries.LockActivityRequest(request.Context(), "daily-events:"+handler.DemoUserID.String()); err != nil {
+		if err = queries.LockActivityRequest(request.Context(), "daily-events:"+viewer.String()); err != nil {
 			http.Error(w, "could not create event", 500)
 			return
 		}
-		created, countErr := queries.EventsCreatedToday(request.Context(), handler.DemoUserID)
+		created, countErr := queries.EventsCreatedToday(request.Context(), viewer)
 		if countErr != nil {
 			log.Printf("count events created today: %v", countErr)
 			http.Error(w, "could not create event", 500)
@@ -214,7 +215,7 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 		}
 	}
 	if input.NewPlace != nil {
-		placeID, err = createPinnedPlace(request.Context(), queries, *input.NewPlace, handler.DemoUserID)
+		placeID, err = createPinnedPlace(request.Context(), queries, *input.NewPlace, viewer)
 		if errors.Is(err, errOutsideCity) {
 			http.Error(w, "Pins must be inside Lahore.", http.StatusUnprocessableEntity)
 			return
@@ -226,7 +227,7 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 		}
 	}
 	event, err := queries.CreateEvent(request.Context(), database.CreateEventParams{
-		HostID: handler.DemoUserID, PlaceID: placeID, SpotID: spotID, StatusID: statusID, Title: input.Title,
+		HostID: viewer, PlaceID: placeID, SpotID: spotID, StatusID: statusID, Title: input.Title,
 		Type: input.Type, StartsAt: pgtype.Timestamptz{Time: input.StartsAt, Valid: true}, Capacity: input.Capacity,
 	})
 	if err != nil {
@@ -238,7 +239,7 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 			case "events_spot_place_fkey":
 				http.Error(w, "spot not found in selected place", http.StatusBadRequest)
 			case "pins_host_id_fkey":
-				http.Error(w, "demo user is unavailable; load the demo data", http.StatusServiceUnavailable)
+				http.Error(w, "your account is unavailable; sign in again", http.StatusServiceUnavailable)
 			default:
 				http.Error(w, "event creation is unavailable", http.StatusServiceUnavailable)
 			}
@@ -248,7 +249,7 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 		http.Error(w, "could not create event", http.StatusInternalServerError)
 		return
 	}
-	if err = activities.RecordOutcome(request.Context(), queries, handler.DemoUserID, event.ID,
+	if err = activities.RecordOutcome(request.Context(), queries, viewer, event.ID,
 		database.ActivityActionEventCreated, database.ActivitySourceEventForm, tracking, createdDetails(requestHash, input.NewPlace != nil)); err == nil {
 		err = recordEventUpdate(request.Context(), queries, event.ID)
 	}
@@ -269,12 +270,13 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 }
 
 func (handler Handler) GetEvent(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	var eventID pgtype.UUID
 	if err := eventID.Scan(request.PathValue("id")); err != nil || !eventID.Valid {
 		http.Error(w, "invalid event ID", http.StatusBadRequest)
 		return
 	}
-	event, err := handler.Queries.GetEvent(request.Context(), database.GetEventParams{ID: eventID, ViewerID: handler.DemoUserID})
+	event, err := handler.Queries.GetEvent(request.Context(), database.GetEventParams{ID: eventID, ViewerID: viewer})
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "event not found", http.StatusNotFound)
 		return
@@ -290,6 +292,7 @@ func (handler Handler) GetEvent(w http.ResponseWriter, request *http.Request) {
 
 // ChangeParticipation serializes all membership changes on the event row.
 func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	tracking, trackingErr := activities.ReadRequestContext(request)
 	if trackingErr != nil {
 		http.Error(w, trackingErr.Error(), 400)
@@ -300,16 +303,12 @@ func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.
 		http.Error(w, "invalid event ID", http.StatusBadRequest)
 		return
 	}
-	if !handler.DemoUserID.Valid || handler.Pool == nil {
-		http.Error(w, "demo user is not configured", http.StatusServiceUnavailable)
+	if !viewer.Valid {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
 		return
 	}
-	exists, err := handler.Queries.DemoUserExists(request.Context(), handler.DemoUserID)
-	if err != nil || !exists {
-		if err != nil {
-			log.Printf("get demo user: %v", err)
-		}
-		http.Error(w, "demo user is unavailable; load the demo data", http.StatusServiceUnavailable)
+	if handler.Pool == nil {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	transaction, err := handler.Pool.BeginTx(request.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
@@ -349,7 +348,7 @@ func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.
 			if request.Method == http.MethodDelete {
 				expected = database.ActivityActionParticipationLeft
 			}
-			if saved.UserID != handler.DemoUserID || saved.TrackableID != eventID || saved.InteractionID != tracking.InteractionID || saved.SessionID != tracking.SessionID || (saved.Action != expected && !(request.Method == http.MethodPut && saved.Action == database.ActivityActionJoinRejected)) {
+			if saved.UserID != viewer || saved.TrackableID != eventID || saved.InteractionID != tracking.InteractionID || saved.SessionID != tracking.SessionID || (saved.Action != expected && !(request.Method == http.MethodPut && saved.Action == database.ActivityActionJoinRejected)) {
 				http.Error(w, "participation request ID already used", 409)
 				return
 			}
@@ -367,14 +366,14 @@ func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.
 	}
 	var changed int64
 	if request.Method == http.MethodDelete {
-		if event.HostID == handler.DemoUserID {
+		if event.HostID == viewer {
 			http.Error(w, "the host cannot leave their event", http.StatusConflict)
 			return
 		}
-		changed, err = queries.LeaveEvent(request.Context(), database.LeaveEventParams{EventID: eventID, UserID: handler.DemoUserID})
+		changed, err = queries.LeaveEvent(request.Context(), database.LeaveEventParams{EventID: eventID, UserID: viewer})
 	} else {
 		// This query runs AFTER acquiring the lock, with a fresh READ COMMITTED snapshot.
-		participation, readErr := queries.GetEventParticipation(request.Context(), database.GetEventParticipationParams{EventID: eventID, UserID: handler.DemoUserID})
+		participation, readErr := queries.GetEventParticipation(request.Context(), database.GetEventParticipationParams{EventID: eventID, UserID: viewer})
 		if readErr != nil {
 			log.Printf("read participation: %v", readErr)
 			http.Error(w, "could not update participation", http.StatusInternalServerError)
@@ -382,7 +381,7 @@ func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.
 		}
 		if !participation.Joined {
 			if statusSlug != "scheduled" || !event.StartsAt.Time.After(time.Now()) {
-				if err = activities.RecordOutcome(request.Context(), queries, handler.DemoUserID, eventID,
+				if err = activities.RecordOutcome(request.Context(), queries, viewer, eventID,
 					database.ActivityActionJoinRejected, database.ActivitySourceEventDetails, tracking, map[string]any{"reason": "closed"}); err != nil {
 					http.Error(w, "could not record join outcome", 500)
 					return
@@ -395,7 +394,7 @@ func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.
 				return
 			}
 			if participation.ParticipantCount >= int64(event.Capacity) {
-				if err = activities.RecordOutcome(request.Context(), queries, handler.DemoUserID, eventID,
+				if err = activities.RecordOutcome(request.Context(), queries, viewer, eventID,
 					database.ActivityActionJoinRejected, database.ActivitySourceEventDetails, tracking, map[string]any{"reason": "full"}); err != nil {
 					http.Error(w, "could not record join outcome", 500)
 					return
@@ -407,7 +406,7 @@ func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.
 				http.Error(w, "this event is full", http.StatusConflict)
 				return
 			}
-			changed, err = queries.JoinEvent(request.Context(), database.JoinEventParams{EventID: eventID, UserID: handler.DemoUserID})
+			changed, err = queries.JoinEvent(request.Context(), database.JoinEventParams{EventID: eventID, UserID: viewer})
 		}
 	}
 	if err != nil {
@@ -420,7 +419,7 @@ func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.
 		if request.Method == http.MethodDelete {
 			action = database.ActivityActionParticipationLeft
 		}
-		if err = activities.RecordOutcome(request.Context(), queries, handler.DemoUserID, eventID,
+		if err = activities.RecordOutcome(request.Context(), queries, viewer, eventID,
 			action, database.ActivitySourceEventDetails, tracking, nil); err != nil {
 			http.Error(w, "could not record participation", 500)
 			return
@@ -440,6 +439,7 @@ func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.
 }
 
 func (handler Handler) ListUserEvents(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	section := request.URL.Query().Get("section")
 	if section == "" {
 		section = "upcoming"
@@ -457,20 +457,12 @@ func (handler Handler) ListUserEvents(w http.ResponseWriter, request *http.Reque
 		}
 		offset = parsed
 	}
-	if !handler.DemoUserID.Valid {
-		http.Error(w, "demo user is not configured", http.StatusServiceUnavailable)
-		return
-	}
-	exists, err := handler.Queries.DemoUserExists(request.Context(), handler.DemoUserID)
-	if err != nil || !exists {
-		if err != nil {
-			log.Printf("get demo user: %v", err)
-		}
-		http.Error(w, "demo user is unavailable; load the demo data", http.StatusServiceUnavailable)
+	if !viewer.Valid {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
 		return
 	}
 	events, err := handler.Queries.ListUserEvents(request.Context(), database.ListUserEventsParams{
-		UserID: handler.DemoUserID, Section: section, PageOffset: int32(offset),
+		UserID: viewer, Section: section, PageOffset: int32(offset),
 	})
 	if err != nil {
 		log.Printf("list user events: %v", err)
@@ -482,21 +474,18 @@ func (handler Handler) ListUserEvents(w http.ResponseWriter, request *http.Reque
 }
 
 func (handler Handler) CancelEvent(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	var eventID pgtype.UUID
 	if err := eventID.Scan(request.PathValue("id")); err != nil || !eventID.Valid {
 		http.Error(w, "invalid event ID", http.StatusBadRequest)
 		return
 	}
-	if !handler.DemoUserID.Valid || handler.Pool == nil {
-		http.Error(w, "demo user is not configured", http.StatusServiceUnavailable)
+	if !viewer.Valid {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
 		return
 	}
-	exists, err := handler.Queries.DemoUserExists(request.Context(), handler.DemoUserID)
-	if err != nil || !exists {
-		if err != nil {
-			log.Printf("get demo user: %v", err)
-		}
-		http.Error(w, "demo user is unavailable; load the demo data", http.StatusServiceUnavailable)
+	if handler.Pool == nil {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	transaction, err := handler.Pool.BeginTx(request.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
@@ -518,7 +507,7 @@ func (handler Handler) CancelEvent(w http.ResponseWriter, request *http.Request)
 		http.Error(w, "could not cancel event", http.StatusInternalServerError)
 		return
 	}
-	if event.HostID != handler.DemoUserID {
+	if event.HostID != viewer {
 		http.Error(w, "only the host can cancel this event", http.StatusForbidden)
 		return
 	}
@@ -547,7 +536,7 @@ func (handler Handler) CancelEvent(w http.ResponseWriter, request *http.Request)
 		http.Error(w, "could not cancel event", http.StatusInternalServerError)
 		return
 	}
-	if err = activities.RecordOutcome(request.Context(), queries, handler.DemoUserID, eventID,
+	if err = activities.RecordOutcome(request.Context(), queries, viewer, eventID,
 		database.ActivityActionEventCancelled, database.ActivitySourceEventDetails, activities.RequestContext{},
 		map[string]any{"previous_status": statusSlug}); err != nil {
 		log.Printf("record cancellation activity: %v", err)
@@ -568,6 +557,7 @@ func (handler Handler) CancelEvent(w http.ResponseWriter, request *http.Request)
 }
 
 func (handler Handler) UpdateEvent(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	var eventID pgtype.UUID
 	if err := eventID.Scan(request.PathValue("id")); err != nil || !eventID.Valid {
 		http.Error(w, "invalid event ID", http.StatusBadRequest)
@@ -602,16 +592,12 @@ func (handler Handler) UpdateEvent(w http.ResponseWriter, request *http.Request)
 		http.Error(w, "capacity must be positive and includes the host", http.StatusBadRequest)
 		return
 	}
-	if !handler.DemoUserID.Valid || handler.Pool == nil {
-		http.Error(w, "demo user is not configured", http.StatusServiceUnavailable)
+	if !viewer.Valid {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
 		return
 	}
-	exists, err := handler.Queries.DemoUserExists(request.Context(), handler.DemoUserID)
-	if err != nil || !exists {
-		if err != nil {
-			log.Printf("get demo user: %v", err)
-		}
-		http.Error(w, "demo user is unavailable; load the demo data", http.StatusServiceUnavailable)
+	if handler.Pool == nil {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	transaction, err := handler.Pool.BeginTx(request.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
@@ -633,7 +619,7 @@ func (handler Handler) UpdateEvent(w http.ResponseWriter, request *http.Request)
 		http.Error(w, "could not update event", http.StatusInternalServerError)
 		return
 	}
-	if event.HostID != handler.DemoUserID {
+	if event.HostID != viewer {
 		http.Error(w, "only the host can edit this event", http.StatusForbidden)
 		return
 	}
@@ -648,7 +634,7 @@ func (handler Handler) UpdateEvent(w http.ResponseWriter, request *http.Request)
 		return
 	}
 	// Read membership after the shared row lock so concurrent joins are included.
-	participation, err := queries.GetEventParticipation(request.Context(), database.GetEventParticipationParams{EventID: eventID, UserID: handler.DemoUserID})
+	participation, err := queries.GetEventParticipation(request.Context(), database.GetEventParticipationParams{EventID: eventID, UserID: viewer})
 	if err != nil {
 		log.Printf("read edit participation: %v", err)
 		http.Error(w, "could not update event", http.StatusInternalServerError)
@@ -680,7 +666,7 @@ func (handler Handler) UpdateEvent(w http.ResponseWriter, request *http.Request)
 		if !event.StartsAt.Time.Equal(input.StartsAt.Truncate(time.Microsecond)) {
 			changes["starts_at"] = map[string]time.Time{"before": event.StartsAt.Time, "after": input.StartsAt.Truncate(time.Microsecond)}
 		}
-		if err = activities.RecordOutcome(request.Context(), queries, handler.DemoUserID, eventID,
+		if err = activities.RecordOutcome(request.Context(), queries, viewer, eventID,
 			database.ActivityActionEventEdited, database.ActivitySourceEventForm, activities.RequestContext{},
 			map[string]any{"changes": changes}); err != nil {
 			log.Printf("record edit activity: %v", err)
