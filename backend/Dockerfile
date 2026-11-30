@@ -1,4 +1,5 @@
-FROM golang:1.23-alpine AS build
+# go.mod needs Go 1.26 (River); official images set GOTOOLCHAIN=local, so match it here.
+FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

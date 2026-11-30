@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"joinme/backend/internal/auth"
 	"joinme/backend/internal/database"
 )
 
@@ -45,6 +46,7 @@ func describeMessage(message database.Message, displayName string) chatMessage {
 // Messages shares the event lock with leaving and cancellation so access and writes
 // are checked against the state that will actually be committed.
 func (handler Handler) Messages(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	var eventID pgtype.UUID
 	if err := eventID.Scan(request.PathValue("id")); err != nil || !eventID.Valid {
 		http.Error(w, "invalid event ID", 400)
@@ -111,8 +113,12 @@ func (handler Handler) Messages(w http.ResponseWriter, request *http.Request) {
 		}
 		params.AfterSequence = pgtype.Int8{Int64: sequence, Valid: true}
 	}
-	if !handler.DemoUserID.Valid || handler.Pool == nil {
-		http.Error(w, "demo user is not configured", 503)
+	if !viewer.Valid {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
+		return
+	}
+	if handler.Pool == nil {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	transaction, err := handler.Pool.BeginTx(request.Context(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
@@ -133,7 +139,7 @@ func (handler Handler) Messages(w http.ResponseWriter, request *http.Request) {
 		http.Error(w, "could not load chat", 500)
 		return
 	}
-	participation, err := queries.GetEventParticipation(request.Context(), database.GetEventParticipationParams{EventID: eventID, UserID: handler.DemoUserID})
+	participation, err := queries.GetEventParticipation(request.Context(), database.GetEventParticipationParams{EventID: eventID, UserID: viewer})
 	if err != nil {
 		log.Printf("read chat membership: %v", err)
 		http.Error(w, "could not load chat", 500)
@@ -153,7 +159,7 @@ func (handler Handler) Messages(w http.ResponseWriter, request *http.Request) {
 	if request.Method == http.MethodPost {
 		existing, findErr := queries.FindMessage(request.Context(), input.ID)
 		if findErr == nil {
-			if existing.EventID != eventID || existing.UserID != handler.DemoUserID || existing.Body != input.Body {
+			if existing.EventID != eventID || existing.UserID != viewer || existing.Body != input.Body {
 				http.Error(w, "message ID already used for different content", 409)
 				return
 			}
@@ -176,7 +182,7 @@ func (handler Handler) Messages(w http.ResponseWriter, request *http.Request) {
 			http.Error(w, "could not send message", 500)
 			return
 		}
-		_, err = queries.InsertMessage(request.Context(), database.InsertMessageParams{ID: input.ID, EventID: eventID, UserID: handler.DemoUserID, Body: input.Body, Sequence: sequence})
+		_, err = queries.InsertMessage(request.Context(), database.InsertMessageParams{ID: input.ID, EventID: eventID, UserID: viewer, Body: input.Body, Sequence: sequence})
 		if errors.Is(err, pgx.ErrNoRows) {
 			http.Error(w, "message ID already used", 409)
 			return
@@ -186,7 +192,7 @@ func (handler Handler) Messages(w http.ResponseWriter, request *http.Request) {
 			http.Error(w, "could not send message", 500)
 			return
 		}
-		if err = activities.RecordOutcome(request.Context(), queries, handler.DemoUserID, eventID,
+		if err = activities.RecordOutcome(request.Context(), queries, viewer, eventID,
 			database.ActivityActionMessageSent, database.ActivitySourceEventChat, tracking, nil); err != nil {
 			log.Printf("record message activity: %v", err)
 			http.Error(w, "could not send message", http.StatusInternalServerError)
@@ -244,5 +250,5 @@ func (handler Handler) Messages(w http.ResponseWriter, request *http.Request) {
 		HasMore  bool          `json:"has_more"`
 		CanSend  bool          `json:"can_send"`
 		ViewerID pgtype.UUID   `json:"viewer_id"`
-	}{strconv.FormatInt(sequence, 10), messages, hasMore, writable, handler.DemoUserID})
+	}{strconv.FormatInt(sequence, 10), messages, hasMore, writable, viewer})
 }

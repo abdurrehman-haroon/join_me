@@ -9,11 +9,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"joinme/backend/internal/auth"
 	"joinme/backend/internal/database"
 )
 
 // Activity always uses the server identity; callers cannot select another user.
 func (handler Handler) Activity(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	query := request.URL.Query()
 	for key, values := range query {
 		if (key != "period" && key != "timezone" && key != "offset") || len(values) != 1 {
@@ -46,13 +48,13 @@ func (handler Handler) Activity(w http.ResponseWriter, request *http.Request) {
 			return
 		}
 	}
-	if !handler.DemoUserID.Valid {
-		http.Error(w, "demo user is not configured", 503)
+	if !viewer.Valid {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
 		return
 	}
-	if _, err = handler.Queries.GetUser(request.Context(), handler.DemoUserID); err != nil {
+	if _, err = handler.Queries.GetUser(request.Context(), viewer); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			http.Error(w, "demo user is unavailable", 503)
+			http.Error(w, "your account is unavailable; sign in again", http.StatusUnauthorized)
 		} else {
 			log.Printf("read activity user: %v", err)
 			http.Error(w, "could not load your activity", 500)
@@ -65,7 +67,7 @@ func (handler Handler) Activity(w http.ResponseWriter, request *http.Request) {
 		since = time.Date(until.Year(), until.Month(), 1, 0, 0, 0, 0, location)
 	}
 	activity, err := handler.Queries.GetUserActivity(request.Context(), database.GetUserActivityParams{
-		UserID:     handler.DemoUserID,
+		UserID:     viewer,
 		Since:      pgtype.Timestamptz{Time: since, Valid: true},
 		Until:      pgtype.Timestamptz{Time: until, Valid: true},
 		PageOffset: int32(offset),

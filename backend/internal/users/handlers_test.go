@@ -57,11 +57,11 @@ func TestProfilePersistence(t *testing.T) {
 	}
 	var userID pgtype.UUID
 	userID.Scan("20000000-0000-4000-8000-000000000001")
-	handler := Handler{Queries: database.New(pool), DemoUserID: userID}
+	handler := Handler{Queries: database.New(pool)}
 	call := func(method, body string, want int) map[string]json.RawMessage {
 		t.Helper()
 		response := httptest.NewRecorder()
-		handler.Me(response, httptest.NewRequest(method, "/me", strings.NewReader(body)))
+		handler.Me(response, signedIn(httptest.NewRequest(method, "/me", strings.NewReader(body)), userID))
 		if response.Code != want {
 			t.Fatalf("%s: %d %s", method, response.Code, response.Body.String())
 		}
@@ -73,7 +73,7 @@ func TestProfilePersistence(t *testing.T) {
 		}
 		return profile
 	}
-	call("GET", "", 503)
+	call("GET", "", 401)
 	if _, err = pool.Exec(ctx, "INSERT INTO users(id,display_name) VALUES ($1,'Demo Ali')", userID); err != nil {
 		t.Fatal(err)
 	}

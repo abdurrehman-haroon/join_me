@@ -31,18 +31,18 @@ func TestInvalidEventGoals(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	Handler{}.EventGoal(response, httptest.NewRequest("PUT", "/me/event-goal", strings.NewReader(`{"event_goal_target":null,"event_goal_period":null}`)))
-	if response.Code != 503 {
-		t.Fatalf("unconfigured identity: %d", response.Code)
+	if response.Code != 401 {
+		t.Fatalf("not signed in: %d", response.Code)
 	}
 }
 
 func testEventGoalProgress(t *testing.T, pool *pgxpool.Pool, actor pgtype.UUID) {
 	ctx := context.Background()
-	handler := Handler{Queries: database.New(pool), DemoUserID: actor}
+	handler := Handler{Queries: database.New(pool)}
 	save := func(body string) {
 		t.Helper()
 		response := httptest.NewRecorder()
-		handler.EventGoal(response, httptest.NewRequest("PUT", "/me/event-goal", strings.NewReader(body)))
+		handler.EventGoal(response, signedIn(httptest.NewRequest("PUT", "/me/event-goal", strings.NewReader(body)), actor))
 		if response.Code != 200 {
 			t.Fatalf("save: %d %s", response.Code, response.Body.String())
 		}

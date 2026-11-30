@@ -91,10 +91,11 @@ func TestPinnedPlaces(t *testing.T) {
 	sara.Scan("20000000-0000-4000-8000-000000000002")
 	queries := database.New(pool)
 	future := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
-	create := func(handler Handler, place string) *httptest.ResponseRecorder {
+	limited := Handler{Queries: queries, Pool: pool, DailyEventLimit: 2}
+	create := func(user pgtype.UUID, place string) *httptest.ResponseRecorder {
 		body := fmt.Sprintf(`{"new_place":%s,"title":"Chai and chat","type":"meetup","starts_at":%q,"capacity":4}`, place, future)
 		response := httptest.NewRecorder()
-		handler.CreateEvent(response, httptest.NewRequest("POST", "/events", strings.NewReader(body)))
+		limited.CreateEvent(response, signedIn(httptest.NewRequest("POST", "/events", strings.NewReader(body)), user))
 		return response
 	}
 	type stored struct {
@@ -126,9 +127,8 @@ func TestPinnedPlaces(t *testing.T) {
 		return
 	}
 
-	limited := Handler{Queries: queries, Pool: pool, DemoUserID: ali, DailyEventLimit: 2}
 	// A public pin in Gulberg: unreviewed, no creator stored, slug from its name.
-	public := placeOf(create(limited, `{"name":"Chai Adda","kind":"cafe","coordinates":[74.3456,31.5104]}`))
+	public := placeOf(create(ali, `{"name":"Chai Adda","kind":"cafe","coordinates":[74.3456,31.5104]}`))
 	if public.Slug != "chai-adda" || public.Type != "cafe" || public.District != "gulberg" || public.Source != "user" ||
 		public.Review != "unreviewed" || public.KindText != nil || public.CreatedBy.Valid {
 		t.Fatalf("public pin: %+v", public)
@@ -144,7 +144,7 @@ func TestPinnedPlaces(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /events/{id}", limited.GetEvent)
 	shown := httptest.NewRecorder()
-	mux.ServeHTTP(shown, httptest.NewRequest("GET", "/events/"+latest, nil))
+	mux.ServeHTTP(shown, signedIn(httptest.NewRequest("GET", "/events/"+latest, nil), ali))
 	var withPlace struct {
 		Place struct {
 			Slug     string `json:"slug"`
@@ -159,14 +159,14 @@ func TestPinnedPlaces(t *testing.T) {
 		t.Fatalf("event place: %s", shown.Body.String())
 	}
 	// The same name nearby, private, with a typed kind: its own slug, and it remembers who made it.
-	private := placeOf(create(limited, `{"name":"Chai Adda","kind_text":"Rooftop","coordinates":[74.3457,31.5105],"private":true}`))
+	private := placeOf(create(ali, `{"name":"Chai Adda","kind_text":"Rooftop","coordinates":[74.3457,31.5105],"private":true}`))
 	if private.Slug != "chai-adda-2" || private.Type != "other" || private.KindText == nil || *private.KindText != "Rooftop" ||
 		private.CreatedBy != ali {
 		t.Fatalf("private pin: %+v", private)
 	}
 	// A third plan the same day is refused, and no place is left behind.
 	before := countPlaces()
-	if response := create(limited, `{"name":"Third Spot","kind":"park","coordinates":[74.3456,31.5104]}`); response.Code != http.StatusTooManyRequests ||
+	if response := create(ali, `{"name":"Third Spot","kind":"park","coordinates":[74.3456,31.5104]}`); response.Code != http.StatusTooManyRequests ||
 		!strings.Contains(response.Body.String(), "2 plans a day") {
 		t.Fatalf("third plan: %d %s", response.Code, response.Body.String())
 	}
@@ -174,8 +174,7 @@ func TestPinnedPlaces(t *testing.T) {
 		t.Fatal("a refused plan left a place behind")
 	}
 	// Someone else is not limited by Ali's plans; a pin outside Lahore is refused.
-	other := Handler{Queries: queries, Pool: pool, DemoUserID: sara, DailyEventLimit: 2}
-	if response := create(other, `{"name":"Sea View","kind":"park","coordinates":[67.03,24.80]}`); response.Code != http.StatusUnprocessableEntity {
+	if response := create(sara, `{"name":"Sea View","kind":"park","coordinates":[67.03,24.80]}`); response.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("outside Lahore: %d %s", response.Code, response.Body.String())
 	}
 	if countPlaces() != before {
@@ -184,13 +183,13 @@ func TestPinnedPlaces(t *testing.T) {
 
 	// Private places show only to whoever made them: in the picker, search and the duplicate check.
 	get := func(viewer pgtype.UUID, path string) string {
-		handler := geography.Handler{Queries: queries, DemoUserID: viewer}
+		handler := geography.Handler{Queries: queries}
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /cities/{city}/places", handler.ListPickerPlaces)
 		mux.HandleFunc("GET /cities/{city}/places/search", handler.SearchPlaces)
 		mux.HandleFunc("GET /cities/{city}/places/nearby", handler.PlacesNear)
 		response := httptest.NewRecorder()
-		mux.ServeHTTP(response, httptest.NewRequest("GET", path, nil))
+		mux.ServeHTTP(response, signedIn(httptest.NewRequest("GET", path, nil), viewer))
 		if response.Code != 200 {
 			t.Fatalf("%s: %d %s", path, response.Code, response.Body.String())
 		}

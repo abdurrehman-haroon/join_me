@@ -61,7 +61,7 @@ func TestRealtimeDeliveryAndRecovery(t *testing.T) {
 	eventID := "30000000-0000-4000-8000-000000000005"
 	// Seed times are fresh in this isolated schema.
 	makeHandler := func(viewer pgtype.UUID) Handler {
-		return Handler{Queries: database.New(pool), Pool: pool, DemoUserID: viewer}
+		return Handler{Queries: database.New(pool), Pool: pool}
 	}
 	call := func(viewer pgtype.UUID, method, path, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -76,7 +76,7 @@ func TestRealtimeDeliveryAndRecovery(t *testing.T) {
 		mux.HandleFunc("POST /events/{id}/messages", handler.Messages)
 		mux.HandleFunc("PUT /events/{id}/cancellation", handler.CancelEvent)
 		response := httptest.NewRecorder()
-		mux.ServeHTTP(response, httptest.NewRequest(method, path, strings.NewReader(body)))
+		mux.ServeHTTP(response, signedIn(httptest.NewRequest(method, path, strings.NewReader(body)), viewer))
 		if response.Code != status {
 			t.Fatalf("%s %s: %d want %d: %s", method, path, response.Code, status, response.Body.String())
 		}

@@ -12,14 +12,17 @@ import {
 } from "react-native";
 
 import YourActivity from "./YourActivity";
+import { useAuth } from "./auth";
+import { apiFetch, apiURL } from "./api";
 
 type Profile = {
   id: string;
   display_name: string;
+  username: string | null;
+  email: string | null;
   created_at: string;
   updated_at: string;
 };
-const apiURL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8080";
 
 export default function ProfileScreen({
   embedded = false,
@@ -27,6 +30,7 @@ export default function ProfileScreen({
   // Inside the You tab, which shows its own title.
   embedded?: boolean;
 }) {
+  const { signOut } = useAuth();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState(false);
@@ -44,7 +48,7 @@ export default function ProfileScreen({
     const timeout = setTimeout(() => controller.abort(), 12000);
     async function load() {
       try {
-        const response = await fetch(`${apiURL}/me`, {
+        const response = await apiFetch(`${apiURL}/me`, {
           signal: controller.signal,
         });
         if (!response.ok)
@@ -90,7 +94,7 @@ export default function ProfileScreen({
     saveController.current = controller;
     const timeout = setTimeout(() => controller.abort(), 12000);
     try {
-      const response = await fetch(`${apiURL}/me`, {
+      const response = await apiFetch(`${apiURL}/me`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ display_name: name }),
@@ -130,7 +134,11 @@ export default function ProfileScreen({
         keyboardShouldPersistTaps="handled"
       >
         {!embedded && <Text style={styles.title}>You</Text>}
-        <Text style={styles.muted}>Using the demo user · no sign-in yet</Text>
+        {profile?.username || profile?.email ? (
+          <Text style={styles.muted}>
+            Signed in as {[profile.username && `@${profile.username}`, profile.email].filter(Boolean).join(" · ")}
+          </Text>
+        ) : null}
         {!profile && !error && <ActivityIndicator color="#E3342F" />}
         {profile && (
           <>
@@ -226,6 +234,13 @@ export default function ProfileScreen({
           </Text>
         )}
         {profile && <YourActivity />}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void signOut()}
+          style={styles.signOut}
+        >
+          <Text style={styles.signOutText}>Sign out</Text>
+        </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -265,6 +280,8 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     fontFamily: "DMSans_400Regular",
   },
+  signOut: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start", marginTop: 8 },
+  signOutText: { color: "#C8102E", fontSize: 17, fontWeight: "600" },
   form: { gap: 14 },
   label: { color: "#203E30", fontSize: 16, fontFamily: "DMSans_700Bold" },
   input: {

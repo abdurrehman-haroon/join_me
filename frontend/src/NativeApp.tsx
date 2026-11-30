@@ -21,10 +21,13 @@ import {
 } from "react-native";
 import EventDetails from "./EventDetails";
 import { ActivitiesProvider } from "./ActivitiesProvider";
+import { AuthProvider, useAuth } from "./auth";
+import SignInScreen from "./SignInScreen";
 import { RealtimeProvider } from "./RealtimeProvider";
 import ExploreScreen from "./ExploreScreen";
 import { explore as theme } from "./ExploreCards";
 import YouScreen from "./YouScreen";
+import { apiFetch, apiURL } from "./api";
 
 type Tab = "explore" | "you";
 
@@ -38,8 +41,9 @@ export default function NativeApp() {
     DMSans_500Medium,
     DMSans_700Bold,
   });
-  const [tab, setTab] = useState<Tab>("explore");
-  // An event opened from a shared joinme://events/{id} link.
+  // An event opened from a shared joinme://events/{id} link. Read here, once per app run,
+  // and cleared when closed, so signing in again does not reopen the link that launched
+  // the app; a link opened before sign-in waits until someone is signed in.
   const [linkedEventID, setLinkedEventID] = useState<string | null>(null);
   useEffect(() => {
     const open = (url: string | null) => {
@@ -52,9 +56,6 @@ export default function NativeApp() {
     );
     return () => subscription.remove();
   }, []);
-  // The ＋ is an action, not a tab: Explore opens the create form over itself.
-  const explore = useRef<{ startCreating: () => void }>(null);
-  const [exploreOpenedByCreate, setExploreOpenedByCreate] = useState(false);
   if (!loaded && !fontError)
     return (
       <View style={styles.loading}>
@@ -63,7 +64,65 @@ export default function NativeApp() {
     );
   return (
     <GestureHandlerRootView style={styles.root}>
-      <ActivitiesProvider>
+      <AuthProvider>
+        <SignInGate linkedEventID={linkedEventID} onCloseLinkedEvent={() => setLinkedEventID(null)} />
+      </AuthProvider>
+    </GestureHandlerRootView>
+  );
+}
+
+// Nothing in the app is reachable without signing in. The signed-in app is rebuilt for
+// each account, so the activity queue and live connection never carry over between people.
+function SignInGate({
+  linkedEventID,
+  onCloseLinkedEvent,
+}: {
+  linkedEventID: string | null;
+  onCloseLinkedEvent: () => void;
+}) {
+  const { state, retry, signOut } = useAuth();
+  if (state.status === "loading")
+    return (
+      <View style={styles.loading}>
+        <ActivityIndicator color={theme.red} />
+      </View>
+    );
+  if (state.status === "offline")
+    return (
+      <View style={styles.loading}>
+        <Text style={styles.offlineTitle}>Can’t reach Join Me</Text>
+        <Text style={styles.offlineBody}>Check your connection, then try again.</Text>
+        <Pressable accessibilityRole="button" onPress={retry} style={styles.offlineRetry}>
+          <Text style={styles.offlineRetryText}>Try again</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={() => void signOut()}>
+          <Text style={styles.offlineSignOut}>Sign out</Text>
+        </Pressable>
+      </View>
+    );
+  if (state.status === "signedOut") return <SignInScreen />;
+  return (
+    <SignedInApp
+      key={state.user.id}
+      linkedEventID={linkedEventID}
+      onCloseLinkedEvent={onCloseLinkedEvent}
+    />
+  );
+}
+
+function SignedInApp({
+  linkedEventID,
+  onCloseLinkedEvent,
+}: {
+  linkedEventID: string | null;
+  onCloseLinkedEvent: () => void;
+}) {
+  const [tab, setTab] = useState<Tab>("explore");
+  // The ＋ is an action, not a tab: Explore opens the create form over itself.
+  const explore = useRef<{ startCreating: () => void }>(null);
+  const [exploreOpenedByCreate, setExploreOpenedByCreate] = useState(false);
+  return (
+    <ActivitiesProvider>
         <RealtimeProvider>
           <View style={styles.root}>
             {tab === "explore" && (
@@ -116,24 +175,22 @@ export default function NativeApp() {
               <LinkedEvent
                 key={linkedEventID}
                 id={linkedEventID}
-                onClose={() => setLinkedEventID(null)}
+                onClose={onCloseLinkedEvent}
               />
             )}
           </View>
         </RealtimeProvider>
-      </ActivitiesProvider>
-    </GestureHandlerRootView>
+    </ActivitiesProvider>
   );
 }
 
-const apiURL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8080";
 
 // A shared plan: its details when it is still coming up, otherwise a short note.
 function LinkedEvent({ id, onClose }: { id: string; onClose: () => void }) {
   const [state, setState] = useState<"checking" | "open" | "gone">("checking");
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`${apiURL}/events/${id}`, { signal: controller.signal })
+    apiFetch(`${apiURL}/events/${id}`, { signal: controller.signal })
       .then((response) => (response.ok ? response.json() : null))
       .then((event: { starts_at: string; status: { slug: string } } | null) =>
         setState(
@@ -237,7 +294,14 @@ const styles = StyleSheet.create({
     backgroundColor: theme.paper,
     alignItems: "center",
     justifyContent: "center",
+    gap: 12,
+    padding: 24,
   },
+  offlineTitle: { fontFamily: "BarlowCondensed_800ExtraBold", fontSize: 34, color: "#203E30" },
+  offlineBody: { fontFamily: "DMSans_400Regular", fontSize: 15, color: "#5D6B5F", textAlign: "center" },
+  offlineRetry: { backgroundColor: "#D14A35", borderRadius: 14, paddingHorizontal: 22, paddingVertical: 13 },
+  offlineRetryText: { fontFamily: "DMSans_700Bold", fontSize: 15, color: "#FFFFFF" },
+  offlineSignOut: { fontFamily: "DMSans_500Medium", fontSize: 14, color: "#5D6B5F", padding: 8 },
   tabBar: {
     backgroundColor: theme.paper,
     height: 88,
