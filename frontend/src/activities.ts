@@ -60,9 +60,11 @@ export class ActivityQueue {
   private ready = false;
   private sessionStarted = false;
 
+  // authHeaders() returns the signed-in session's Authorization header for each request.
   constructor(
     private apiURL: string,
     private storage: ActivityStorage,
+    private authHeaders: () => Record<string, string> = () => ({}),
   ) {
     this.writing = storage
       .load()
@@ -147,6 +149,7 @@ export class ActivityQueue {
       if (!this.ready) return;
       // Recheck identity before each batch, including after process/API identity changes.
       const profile = await fetch(`${this.apiURL}/me`, {
+        headers: this.authHeaders(),
         signal: controller.signal,
       });
       if (!profile.ok) throw new Error("identity unavailable");
@@ -173,7 +176,7 @@ export class ActivityQueue {
       if (batch.length === 0) return;
       const response = await fetch(`${this.apiURL}/activities`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...this.authHeaders(), "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
           actor_id: owner.id,

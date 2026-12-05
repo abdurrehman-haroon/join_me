@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/riverqueue/river/rivermigrate"
 	"github.com/robfig/cron/v3"
 	"joinme/backend/internal/activities"
+	"joinme/backend/internal/auth"
 	"joinme/backend/internal/database"
 	"joinme/backend/internal/events"
 	"joinme/backend/internal/geography"
@@ -47,17 +50,17 @@ func main() {
 	if err = migrations.Apply(ctx, pool); err != nil {
 		log.Fatalf("migrate database: %v", err)
 	}
-	demoUser := os.Getenv("DEMO_USER_ID")
-	if demoUser == "" {
-		demoUser = "20000000-0000-4000-8000-000000000001"
-	}
-	var demoUserID pgtype.UUID
-	if err = demoUserID.Scan(demoUser); err != nil || !demoUserID.Valid {
-		log.Fatal("DEMO_USER_ID must be a UUID")
-	}
-	geographyHandler := geography.Handler{Queries: database.New(pool), DemoUserID: demoUserID}
+	geographyHandler := geography.Handler{Queries: database.New(pool)}
 	// At most two new events per person per Lahore day.
-	eventHandler := events.Handler{Queries: database.New(pool), DemoUserID: demoUserID, Pool: pool, DailyEventLimit: 2}
+	eventHandler := events.Handler{Queries: database.New(pool), Pool: pool, DailyEventLimit: 2}
+	authHandler := auth.Handler{Queries: database.New(pool), Pool: pool, Sender: emailSender(), Secret: codeSecret()}
+	// Google and Apple sign-in are off until their client IDs are configured.
+	if clientIDs := splitList(os.Getenv("GOOGLE_CLIENT_IDS")); len(clientIDs) > 0 {
+		authHandler.VerifyGoogle = auth.NewGoogleVerifier(clientIDs)
+	}
+	if clientIDs := splitList(os.Getenv("APPLE_CLIENT_IDS")); len(clientIDs) > 0 {
+		authHandler.VerifyApple = auth.NewAppleVerifier(clientIDs)
+	}
 
 	runtimeContext, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -99,20 +102,19 @@ func main() {
 	live.Authorize = eventHandler.RealtimeAccess
 	live.Snapshot = eventHandler.RealtimeSnapshot
 	live.RelatedTargets = eventHandler.RealtimeRelatedTargets
+	// Realtime routes sit behind auth.Require, so the viewer is always signed in here.
 	live.Viewer = func(ctx context.Context) (pgtype.UUID, error) {
-		exists, err := database.New(pool).DemoUserExists(ctx, demoUserID)
-		if err != nil {
-			return pgtype.UUID{}, err
+		viewer := auth.UserID(ctx)
+		if !viewer.Valid {
+			return pgtype.UUID{}, fmt.Errorf("not signed in")
 		}
-		if !exists {
-			return pgtype.UUID{}, fmt.Errorf("configured demo identity missing")
-		}
-		return demoUserID, nil
+		return viewer, nil
 	}
 	liveDone := make(chan struct{})
 	go func() { defer close(liveDone); live.Run(runtimeContext) }()
-	userHandler := users.Handler{Queries: database.New(pool), DemoUserID: demoUserID}
-	activityHandler := activities.Handler{Queries: database.New(pool), DemoUserID: demoUserID}
+	userHandler := users.Handler{Queries: database.New(pool)}
+	activityHandler := activities.Handler{Queries: database.New(pool)}
+	// Everything except health and the sign-in endpoints needs a signed-in user.
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /activities", activityHandler.Ingest)
 	mux.HandleFunc("GET /ws", live.WebSocket)
@@ -121,10 +123,6 @@ func main() {
 	mux.HandleFunc("GET /me/activity", userHandler.Activity)
 	mux.HandleFunc("PUT /me/event-goal", userHandler.EventGoal)
 	mux.HandleFunc("PATCH /me", userHandler.Me)
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-	})
 	mux.HandleFunc("GET /cities/{city}/districts", geographyHandler.ListCityDistricts)
 	mux.HandleFunc("GET /cities/{city}/districts/{district}/places", geographyHandler.ListDistrictPlaces)
 	mux.HandleFunc("GET /cities/{city}/districts/{district}/places/{place}", geographyHandler.GetPlace)
@@ -142,7 +140,23 @@ func main() {
 	mux.HandleFunc("PUT /events/{id}/participation", eventHandler.ChangeParticipation)
 	mux.HandleFunc("DELETE /events/{id}/participation", eventHandler.ChangeParticipation)
 
-	server := &http.Server{Addr: ":" + port, Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	public := http.NewServeMux()
+	public.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	})
+	public.HandleFunc("POST /auth/signup", authHandler.Signup)
+	public.HandleFunc("POST /auth/verify-email/code", authHandler.ResendVerification)
+	public.HandleFunc("POST /auth/verify-email", authHandler.VerifyEmail)
+	public.HandleFunc("POST /auth/login", authHandler.Login)
+	public.HandleFunc("POST /auth/password-reset/code", authHandler.RequestPasswordReset)
+	public.HandleFunc("POST /auth/password-reset", authHandler.ResetPassword)
+	public.HandleFunc("POST /auth/google", authHandler.SignInWithGoogle)
+	public.HandleFunc("POST /auth/apple", authHandler.SignInWithApple)
+	public.HandleFunc("POST /auth/logout", authHandler.Logout)
+	public.Handle("/", auth.Require(database.New(pool), mux))
+
+	server := &http.Server{Addr: ":" + port, Handler: public, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Printf("API listening on :%s", port)
 	go func() {
 		<-runtimeContext.Done()
@@ -156,4 +170,44 @@ func main() {
 	}
 	stop()
 	<-liveDone
+}
+
+// emailSender emails sign-in codes through Resend when RESEND_API_KEY is set. Without it,
+// codes are printed to this log, which is only safe on a development machine.
+func emailSender() auth.Sender {
+	key := os.Getenv("RESEND_API_KEY")
+	if key == "" {
+		log.Print("RESEND_API_KEY is not set: sign-in codes will be printed to this log (development only)")
+		return auth.LogSender{}
+	}
+	from := os.Getenv("AUTH_EMAIL_FROM")
+	if from == "" {
+		log.Fatal("AUTH_EMAIL_FROM is required with RESEND_API_KEY, e.g. Join Me <login@yourdomain.com>")
+	}
+	return auth.ResendSender{APIKey: key, From: from}
+}
+
+// splitList reads a comma-separated setting such as GOOGLE_CLIENT_IDS.
+func splitList(value string) []string {
+	var items []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+// codeSecret keys the stored sign-in codes. Without AUTH_SECRET a random one is used, so
+// codes sent before a restart stop working; sessions are unaffected.
+func codeSecret() []byte {
+	if secret := os.Getenv("AUTH_SECRET"); secret != "" {
+		return []byte(secret)
+	}
+	log.Print("AUTH_SECRET is not set: using a random secret until the API restarts")
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		log.Fatalf("generate auth secret: %v", err)
+	}
+	return secret
 }

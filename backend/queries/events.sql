@@ -51,9 +51,6 @@ SELECT jsonb_build_object(
     'created_at', created_at, 'updated_at', updated_at
 )::jsonb AS event FROM event_detail;
 
--- name: DemoUserExists :one
-SELECT EXISTS(SELECT 1 FROM users WHERE id = $1);
-
 -- name: LockEventForParticipation :one
 SELECT host_id, title, capacity, starts_at, status_id
 FROM events WHERE id = $1 FOR UPDATE;

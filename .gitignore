@@ -8,3 +8,5 @@ backend/api
 .pnpm-store/
 frontend/.claude/
 node_modules
+# Local secrets
+config.bat

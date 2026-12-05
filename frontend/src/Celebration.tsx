@@ -13,6 +13,7 @@ import {
 import { useActivities } from "./ActivitiesProvider";
 import { explore as theme, formatStart } from "./ExploreCards";
 import { ShareButtons, useShareEvent, type ShareableEvent } from "./share";
+import { apiFetch } from "./api";
 
 // What the celebration shows, and what landing on the map needs.
 export type CreatedEvent = ShareableEvent & {
@@ -85,7 +86,7 @@ export default function Celebration({
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`${apiURL}/events/${eventID}`, { signal: controller.signal })
+    apiFetch(`${apiURL}/events/${eventID}`, { signal: controller.signal })
       .then((response) =>
         response.ok ? response.json() : Promise.reject(new Error()),
       )

@@ -9,10 +9,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"joinme/backend/internal/auth"
 	"joinme/backend/internal/database"
 )
 
 func (handler Handler) EventGoal(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	w.Header().Set("Cache-Control", "no-store")
 	var input struct {
 		Target json.RawMessage `json:"event_goal_target"`
@@ -40,18 +42,18 @@ func (handler Handler) EventGoal(w http.ResponseWriter, request *http.Request) {
 		http.Error(w, "set a positive target with weekly/monthly, or set both fields to null", 400)
 		return
 	}
-	if !handler.DemoUserID.Valid {
-		http.Error(w, "demo user is not configured", 503)
+	if !viewer.Valid {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
 		return
 	}
-	params := database.UpdateUserEventGoalParams{ID: handler.DemoUserID}
+	params := database.UpdateUserEventGoalParams{ID: viewer}
 	if target != nil {
 		params.EventGoalTarget = pgtype.Int4{Int32: *target, Valid: true}
 		params.EventGoalPeriod = database.NullEventGoalPeriod{EventGoalPeriod: *period, Valid: true}
 	}
 	saved, err := handler.Queries.UpdateUserEventGoal(request.Context(), params)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "demo user is unavailable", 503)
+		http.Error(w, "your account is unavailable; sign in again", http.StatusUnauthorized)
 		return
 	}
 	if err != nil {
