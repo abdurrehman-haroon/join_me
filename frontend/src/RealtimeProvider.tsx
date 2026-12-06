@@ -10,12 +10,12 @@ import {
 } from "react";
 import { AppState } from "react-native";
 import { RealtimeClient, type LiveListener, type TargetType } from "./realtime";
+import { apiURL, authHeaders } from "./api";
 
 const RealtimeContext = createContext<RealtimeClient | null>(null);
-const apiURL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8080";
 
 export function RealtimeProvider({ children }: { children: ReactNode }) {
-  const [client] = useState(() => new RealtimeClient(apiURL));
+  const [client] = useState(() => new RealtimeClient(apiURL, authHeaders));
   useEffect(() => {
     client.setActive(AppState.currentState === "active");
     const subscription = AppState.addEventListener("change", (state) =>

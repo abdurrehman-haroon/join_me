@@ -119,7 +119,7 @@ func TestEventBrowsing(t *testing.T) {
 			pool.Exec(ctx, "DELETE FROM events WHERE id=$1", created.ID)
 		}()
 		call := func(user pgtype.UUID, method, body string) *httptest.ResponseRecorder {
-			handler := Handler{Queries: queries, Pool: pool, DemoUserID: user}
+			handler := Handler{Queries: queries, Pool: pool}
 			mux := http.NewServeMux()
 			mux.HandleFunc("PATCH /events/{id}", handler.UpdateEvent)
 			mux.HandleFunc("PUT /events/{id}/participation", handler.ChangeParticipation)
@@ -128,7 +128,7 @@ func TestEventBrowsing(t *testing.T) {
 			if method == "PUT" {
 				path += "/participation"
 			}
-			mux.ServeHTTP(response, httptest.NewRequest(method, path, strings.NewReader(body)))
+			mux.ServeHTTP(response, signedIn(httptest.NewRequest(method, path, strings.NewReader(body)), user))
 			return response
 		}
 		future := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
@@ -230,12 +230,12 @@ func TestEventBrowsing(t *testing.T) {
 			t.Fatal(err)
 		}
 		call := func(userID pgtype.UUID, method, eventID string) *httptest.ResponseRecorder {
-			handler := Handler{Queries: database.New(pool), Pool: pool, DemoUserID: userID}
+			handler := Handler{Queries: database.New(pool), Pool: pool}
 			mux := http.NewServeMux()
 			mux.HandleFunc("PUT /events/{id}/participation", handler.ChangeParticipation)
 			mux.HandleFunc("DELETE /events/{id}/participation", handler.ChangeParticipation)
 			response := httptest.NewRecorder()
-			mux.ServeHTTP(response, httptest.NewRequest(method, "/events/"+eventID+"/participation", nil))
+			mux.ServeHTTP(response, signedIn(httptest.NewRequest(method, "/events/"+eventID+"/participation", nil), userID))
 			return response
 		}
 		// Separate users race for one remaining place, released by the same barrier.
@@ -326,12 +326,8 @@ func TestEventBrowsing(t *testing.T) {
 		if response := call(hostID, "PUT", "ffffffff-ffff-4fff-8fff-ffffffffffff"); response.Code != 404 {
 			t.Fatalf("missing event: %d", response.Code)
 		}
-		var missingID pgtype.UUID
-		if err = missingID.Scan("ffffffff-ffff-4fff-8fff-ffffffffffff"); err != nil {
-			t.Fatal(err)
-		}
-		if response := call(missingID, "PUT", created.ID.String()); response.Code != 503 {
-			t.Fatalf("missing demo user: %d", response.Code)
+		if response := call(pgtype.UUID{}, "PUT", created.ID.String()); response.Code != 401 {
+			t.Fatalf("not signed in: %d", response.Code)
 		}
 	})
 
@@ -356,13 +352,13 @@ func TestEventBrowsing(t *testing.T) {
 			t.Fatal(err)
 		}
 		call := func(user pgtype.UUID, method, path string) *httptest.ResponseRecorder {
-			h := Handler{Queries: queries, Pool: pool, DemoUserID: user}
+			h := Handler{Queries: queries, Pool: pool}
 			router := http.NewServeMux()
 			router.HandleFunc("GET /me/events", h.ListUserEvents)
 			router.HandleFunc("PUT /events/{id}/cancellation", h.CancelEvent)
 			router.HandleFunc("PUT /events/{id}/participation", h.ChangeParticipation)
 			response := httptest.NewRecorder()
-			router.ServeHTTP(response, httptest.NewRequest(method, path, nil))
+			router.ServeHTTP(response, signedIn(httptest.NewRequest(method, path, nil), user))
 			return response
 		}
 		type page struct {
@@ -460,8 +456,8 @@ func TestEventBrowsing(t *testing.T) {
 			{hostID, "GET", "/me/events?section=invalid", 400},
 			{hostID, "GET", "/me/events?offset=-1", 400},
 			{hostID, "GET", "/me/events?offset=2147483647", 400},
-			{pgtype.UUID{}, "GET", "/me/events", 503},
-			{pgtype.UUID{}, "PUT", path, 503},
+			{pgtype.UUID{}, "GET", "/me/events", 401},
+			{pgtype.UUID{}, "PUT", path, 401},
 		} {
 			if response := call(check.user, check.method, check.path); response.Code != check.code {
 				t.Fatalf("%s: %d want %d", check.path, response.Code, check.code)
@@ -474,10 +470,10 @@ func TestEventBrowsing(t *testing.T) {
 		if err := demoID.Scan("20000000-0000-4000-8000-000000000001"); err != nil {
 			t.Fatal(err)
 		}
-		creator := Handler{Queries: database.New(pool), Pool: pool, DemoUserID: demoID}
+		creator := Handler{Queries: database.New(pool), Pool: pool}
 		body := fmt.Sprintf(`{"place_id":"00000000-0000-4000-8000-000000000100","title":"  Test creation  ","type":"cricket","starts_at":%q,"capacity":1}`, time.Now().Add(2*time.Hour).Format(time.RFC3339))
 		response := httptest.NewRecorder()
-		creator.CreateEvent(response, httptest.NewRequest("POST", "/events", strings.NewReader(body)))
+		creator.CreateEvent(response, signedIn(httptest.NewRequest("POST", "/events", strings.NewReader(body)), demoID))
 		var created struct{ ID string }
 		if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil || response.Code != 201 || created.ID == "" || response.Header().Get("Location") != "/events/"+created.ID {
 			t.Fatalf("create: %d %s (%v)", response.Code, response.Body.String(), err)
@@ -497,26 +493,20 @@ func TestEventBrowsing(t *testing.T) {
 			t.Fatal(err)
 		}
 		response = httptest.NewRecorder()
-		creator.CreateEvent(response, httptest.NewRequest("POST", "/events", strings.NewReader(strings.Replace(body, "00000000-0000-4000-8000-000000000100", "ffffffff-ffff-4fff-8fff-ffffffffffff", 1))))
+		creator.CreateEvent(response, signedIn(httptest.NewRequest("POST", "/events", strings.NewReader(strings.Replace(body, "00000000-0000-4000-8000-000000000100", "ffffffff-ffff-4fff-8fff-ffffffffffff", 1))), demoID))
 		if response.Code != 404 {
 			t.Fatalf("missing place: %d %s", response.Code, response.Body.String())
 		}
-		var missingID pgtype.UUID
-		if err = missingID.Scan("ffffffff-ffff-4fff-8fff-ffffffffffff"); err != nil {
-			t.Fatal(err)
-		}
-		creator.DemoUserID = missingID
 		response = httptest.NewRecorder()
 		creator.CreateEvent(response, httptest.NewRequest("POST", "/events", strings.NewReader(body)))
-		if response.Code != 503 {
-			t.Fatalf("missing demo host: %d %s", response.Code, response.Body.String())
+		if response.Code != 401 {
+			t.Fatalf("not signed in: %d %s", response.Code, response.Body.String())
 		}
-		creator.DemoUserID = demoID
 		if _, err = pool.Exec(ctx, `UPDATE status SET slug='temporarily-unavailable' WHERE slug='scheduled'`); err != nil {
 			t.Fatal(err)
 		}
 		response = httptest.NewRecorder()
-		creator.CreateEvent(response, httptest.NewRequest("POST", "/events", strings.NewReader(body)))
+		creator.CreateEvent(response, signedIn(httptest.NewRequest("POST", "/events", strings.NewReader(body)), demoID))
 		if response.Code != 503 {
 			t.Fatalf("missing scheduled status: %d", response.Code)
 		}

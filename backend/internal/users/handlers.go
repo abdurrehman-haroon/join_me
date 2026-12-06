@@ -12,16 +12,17 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"joinme/backend/internal/auth"
 	"joinme/backend/internal/database"
 )
 
 type Handler struct {
-	Queries    *database.Queries
-	DemoUserID pgtype.UUID
+	Queries *database.Queries
 }
 
-// Me uses the same server-configured identity as events until sign-in is added.
+// Me reads or renames the signed-in user.
 func (handler Handler) Me(w http.ResponseWriter, request *http.Request) {
+	viewer := auth.UserID(request.Context())
 	var name string
 	if request.Method == http.MethodPatch {
 		var input struct {
@@ -44,19 +45,19 @@ func (handler Handler) Me(w http.ResponseWriter, request *http.Request) {
 			return
 		}
 	}
-	if !handler.DemoUserID.Valid {
-		http.Error(w, "demo user is not configured", 503)
+	if !viewer.Valid {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
 		return
 	}
 	var user database.User
 	var err error
 	if request.Method == http.MethodPatch {
-		user, err = handler.Queries.UpdateUserName(request.Context(), database.UpdateUserNameParams{ID: handler.DemoUserID, DisplayName: name})
+		user, err = handler.Queries.UpdateUserName(request.Context(), database.UpdateUserNameParams{ID: viewer, DisplayName: name})
 	} else {
-		user, err = handler.Queries.GetUser(request.Context(), handler.DemoUserID)
+		user, err = handler.Queries.GetUser(request.Context(), viewer)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "demo user is unavailable; load the demo data", 503)
+		http.Error(w, "your account is unavailable; sign in again", http.StatusUnauthorized)
 		return
 	}
 	if err != nil {
@@ -68,7 +69,9 @@ func (handler Handler) Me(w http.ResponseWriter, request *http.Request) {
 	json.NewEncoder(w).Encode(struct {
 		ID          pgtype.UUID `json:"id"`
 		DisplayName string      `json:"display_name"`
+		Username    pgtype.Text `json:"username"`
+		Email       pgtype.Text `json:"email"`
 		CreatedAt   time.Time   `json:"created_at"`
 		UpdatedAt   time.Time   `json:"updated_at"`
-	}{user.ID, user.DisplayName, user.CreatedAt.Time, user.UpdatedAt.Time})
+	}{user.ID, user.DisplayName, user.Username, user.Email, user.CreatedAt.Time, user.UpdatedAt.Time})
 }

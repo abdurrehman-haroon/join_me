@@ -46,17 +46,32 @@ Public read-only feed for the City -> District -> Place pages, addressed by slug
 
 "Coming up" means scheduled events starting within the next seven days (`exploreWindow` in `internal/geography`); every response returns `window_ends_at`. Unknown slugs, or a district/place under the wrong parent, return 404; malformed slugs return 400.
 
+## Sign-in
+
+Every route except `GET /healthz` and `/auth/*` needs `Authorization: Bearer <session token>` (the WebSocket and long poll too) and answers 401 without a valid session. Handlers act as `auth.UserID(ctx)`. Rules, endpoints and the app flow are in `../docs/plan.md` "Sign-in" and `../openapi.yaml`.
+
+Settings (all optional in development). Locally, copy `.env.example` to `.env.local` (git-ignored); `make api` loads it.
+
+- `AUTH_SECRET`: keys the stored email codes. Without it a random secret is used and outstanding codes stop working on restart. Required in production.
+- `RESEND_API_KEY` and `AUTH_EMAIL_FROM` (e.g. `Join Me <login@yourdomain.com>`): email codes through Resend from a verified domain. Without them codes are printed to the API log (development only: anyone who can read the log can verify any address). To try real email before a domain is verified, use `AUTH_EMAIL_FROM=Join Me <onboarding@resend.dev>`: Resend then delivers only to the address the Resend account was created with, and refuses others (the API answers 502 and logs Resend's reason). For real users, add the DNS records Resend shows for your domain, wait for "Verified", and switch the sender to that domain. Set the same variables, plus a fixed `AUTH_SECRET`, wherever the API is deployed.
+- `GOOGLE_CLIENT_IDS`: comma-separated OAuth client IDs whose ID tokens are accepted (at least the web client ID the app passes to Google Sign-In). Unset: `/auth/google` answers 503.
+- `APPLE_CLIENT_IDS`: comma-separated Apple client IDs, i.e. the iOS bundle ID. Unset: `/auth/apple` answers 503.
+
+To set up Google: in Google Cloud console create OAuth clients of type Web, iOS (bundle ID) and Android (package name and SHA-1 of the signing key). Put the web client ID in `GOOGLE_CLIENT_IDS` and both the app's `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` and `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` (see `../frontend/README.md`). To set up Apple: enable Sign in with Apple on the App ID in the Apple Developer account and set `APPLE_CLIENT_IDS` to the bundle ID.
+
+Seeded demo users have no email and cannot sign in; their events stay visible. Sign up in the app; in development the code appears in this log as "verify_email code for …".
+
 ## Event creation
 
 `POST /events` accepts `{place_id,spot_id?,title,type,starts_at,capacity}`. Title is trimmed to 1–200 characters and the user-entered type to 1–50 characters. A supplied spot must belong to the selected place. Start is a future RFC3339 timestamp and capacity is a positive int32 including the host. The server assigns status/host and creates host membership atomically.
 
-`DEMO_USER_ID` defaults to `20000000-0000-4000-8000-000000000001` (Demo Ali). Load `seeds/demo.sql` before creating events, or configure an existing user ID. Missing demo user or scheduled status returns 503. The request cannot choose a host or status. This is temporary shared demo identity until sign-in is implemented. Optional X-Activity-ID, X-Activity-Session and X-Activity-Interaction UUID headers are required together. Reuse them and the original body to confirm the same creation after uncertainty: concurrent identical deliveries return the original 201/id, while changed reuse returns 409. Without headers creation remains non-idempotent; check the event list before resubmitting. Do not automatically replay business requests from the activity queue.
+The signed-in user hosts the event. Missing scheduled status returns 503. The request cannot choose a host or status. Optional X-Activity-ID, X-Activity-Session and X-Activity-Interaction UUID headers are required together. Reuse them and the original body to confirm the same creation after uncertainty: concurrent identical deliveries return the original 201/id, while changed reuse returns 409. Without headers creation remains non-idempotent; check the event list before resubmitting. Do not automatically replay business requests from the activity queue.
 
 ## Joining and leaving
 
-`PUT /events/{id}/participation` joins as `DEMO_USER_ID`. `DELETE` on the same path leaves. Neither accepts a user ID or needs a body. Both lock the event row in a READ COMMITTED transaction; membership/count queries run after acquiring the lock so concurrent joins see committed changes. Capacity includes the host. Already joined (even if now full/closed) and already absent return 204 without changing membership. New joins require scheduled status, a future start and available capacity. Full/closed or host-leave attempts return 409; missing event 404; unavailable demo user 503. Non-host participants may leave regardless of event status/time. Hosts remain participants when their event is cancelled.
+`PUT /events/{id}/participation` joins as the signed-in user. `DELETE` on the same path leaves. Neither accepts a user ID or needs a body. Both lock the event row in a READ COMMITTED transaction; membership/count queries run after acquiring the lock so concurrent joins see committed changes. Capacity includes the host. Already joined (even if now full/closed) and already absent return 204 without changing membership. New joins require scheduled status, a future start and available capacity. Full/closed or host-leave attempts return 409; missing event 404. Non-host participants may leave regardless of event status/time. Hosts remain participants when their event is cancelled.
 
-Event details include `viewer: {id,is_host,is_participant}` for the configured demo user. The mobile UI uses these flags and refreshes details/counts after participation attempts. Future participant/capacity/status mutation endpoints must use the same event lock. Direct SQL writes bypass these service-level capacity rules.
+Event details include `viewer: {id,is_host,is_participant}` for the signed-in user. The mobile UI uses these flags and refreshes details/counts after participation attempts. Future participant/capacity/status mutation endpoints must use the same event lock. Direct SQL writes bypass these service-level capacity rules.
 
 ## Schema and initial data
 
@@ -114,7 +129,7 @@ Reporting and moderation are deferred. Migration 000009 drops the unused reports
 
 ## Basic profile
 
-GET /me returns the configured demo user's id, display_name, created_at and updated_at. PATCH /me accepts only {display_name}, trims surrounding whitespace and allows 1–100 Unicode characters on one line. Invalid/unknown fields or bodies over 4 KiB return 400; a missing/unconfigured demo user returns 503. Successful updates return the saved profile with database-managed timestamps. The caller cannot select a user ID. No schema migration or sign-in is added.
+GET /me returns the signed-in user's id, display_name, email (null for Apple accounts that hide it), created_at and updated_at. PATCH /me accepts only {display_name}, trims surrounding whitespace and allows 1–100 Unicode characters on one line. Invalid/unknown fields or bodies over 4 KiB return 400; a missing account returns 401. Successful updates return the saved profile with database-managed timestamps. The caller cannot select a user ID.
 
 ## Host editing
 

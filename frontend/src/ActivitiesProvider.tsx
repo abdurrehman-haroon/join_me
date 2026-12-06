@@ -16,8 +16,8 @@ import {
   type InteractionTarget,
   type QueueSnapshot,
 } from "./activities";
+import { apiURL, authHeaders } from "./api";
 
-const apiURL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8080";
 const ActivitiesContext = createContext<{
   queue: ActivityQueue;
   sessionID: string;
@@ -86,7 +86,7 @@ function queueStorage() {
 
 export function ActivitiesProvider({ children }: { children: ReactNode }) {
   const [tracking] = useState(() => ({
-    queue: new ActivityQueue(apiURL, queueStorage()),
+    queue: new ActivityQueue(apiURL, queueStorage(), authHeaders),
     sessionID: uuid.v4(),
     viewedAreas: new Map<string, string>(),
   }));

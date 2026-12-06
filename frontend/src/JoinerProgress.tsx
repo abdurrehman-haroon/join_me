@@ -7,6 +7,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { apiFetch } from "./api";
 
 export type ParticipationProgress = {
   event_goal_target: number | null;
@@ -63,7 +64,7 @@ export default function JoinerProgress({
     saveController.current = controller;
     const timeout = setTimeout(() => controller.abort(), 12000);
     try {
-      const response = await fetch(`${apiURL}/me/event-goal`, {
+      const response = await apiFetch(`${apiURL}/me/event-goal`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

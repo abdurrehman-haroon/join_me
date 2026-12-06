@@ -20,6 +20,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { apiFetch } from "./api";
 
 export default function EventForm({
   place,
@@ -208,7 +209,7 @@ export default function EventForm({
     controller.current = requestController;
     const timeout = setTimeout(() => requestController.abort(), 12000);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${apiURL}/events${event ? `/${event.id}` : ""}`,
         {
           method: event ? "PATCH" : "POST",

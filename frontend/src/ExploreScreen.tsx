@@ -62,6 +62,8 @@ import {
   type CameraTarget,
   type Coordinates,
 } from "./exploreMap";
+import { apiFetch, apiURL } from "./api";
+import { night } from "./night";
 
 type AreaReference = { id: string; name: string; slug: string };
 type DistrictSummary = AreaReference & {
@@ -120,7 +122,6 @@ type Card =
 // Where Explore is: the city (no district) or a district.
 type Level = { district: string | null };
 
-const apiURL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8080";
 const citySlug = "lahore";
 // A horizontal drag shorter than this snaps back instead of changing level.
 const levelSwipeDistance = 60;
@@ -411,7 +412,7 @@ export default function ExploreScreen({
     const timeout = setTimeout(() => controller.abort(), 12000);
     async function loadLevel() {
       try {
-        const response = await fetch(`${apiURL}${levelPath}`, {
+        const response = await apiFetch(`${apiURL}${levelPath}`, {
           signal: controller.signal,
         });
         if (!response.ok)
@@ -465,7 +466,7 @@ export default function ExploreScreen({
     for (const slug of nearbyDistrictsKey.split(",")) {
       if (districtsLoadingAhead.current.has(slug)) continue;
       districtsLoadingAhead.current.add(slug);
-      fetch(`${apiURL}/cities/${citySlug}/districts/${slug}/places`)
+      apiFetch(`${apiURL}/cities/${citySlug}/districts/${slug}/places`)
         .then((response) => (response.ok ? response.json() : null))
         .then((loadedDistrict: DistrictFeed | null) => {
           if (loadedDistrict)
@@ -489,7 +490,7 @@ export default function ExploreScreen({
   useEffect(() => {
     if (!districtSlug || !placeToPreview || placePreviewCached) return;
     const controller = new AbortController();
-    fetch(
+    apiFetch(
       `${apiURL}/cities/${citySlug}/districts/${districtSlug}/places/${placeToPreview}`,
       { signal: controller.signal },
     )
@@ -530,7 +531,7 @@ export default function ExploreScreen({
 
   useEffect(() => {
     const controller = new AbortController();
-    loadSkinnedMapStyle(mapStyleURL, controller.signal)
+    loadSkinnedMapStyle(mapStyleURL, controller.signal, "night")
       .then(setMapStyle)
       .catch(() => {
         if (!controller.signal.aborted) setMapFailed(true);
@@ -1433,15 +1434,15 @@ export default function ExploreScreen({
               id="explore-district-fill"
               type="fill"
               paint={{
-                "fill-color": "#D66A42",
-                "fill-opacity": 0.13,
+                "fill-color": "#F4D35E",
+                "fill-opacity": 0.1,
               }}
             />
             <Layer
               id="explore-district-line"
               type="line"
               paint={{
-                "line-color": "#D14A35",
+                "line-color": "#F4D35E",
                 "line-width": 3.5,
                 "line-opacity": 1,
                 "line-dasharray": [2, 1.5],
@@ -1452,15 +1453,15 @@ export default function ExploreScreen({
             <Layer
               id="explore-place-fill"
               type="fill"
-              paint={{ "fill-color": "#43694D", "fill-opacity": 0.045 }}
+              paint={{ "fill-color": "#E3DAB8", "fill-opacity": 0.06 }}
             />
             <Layer
               id="explore-place-line"
               type="line"
               paint={{
-                "line-color": "#476C51",
+                "line-color": "#E3DAB8",
                 "line-width": 2,
-                "line-opacity": 0.65,
+                "line-opacity": 0.6,
                 "line-dasharray": [3, 2],
               }}
             />
@@ -1506,10 +1507,10 @@ export default function ExploreScreen({
           )}
         </Map>
       )}
-      {/* The prototype's soft shade at the top and bottom keeps cards and controls readable. */}
+      {/* A soft night shade at the top and bottom keeps cards and controls readable. */}
       <LinearGradient
         pointerEvents="none"
-        colors={["#776D4520", "#776D4500", "#4C653C00", "#4C653C22"]}
+        colors={["#0A143366", "#0A143300", "#0A143300", "#0A143366"]}
         locations={[0, 0.26, 0.7, 1]}
         style={StyleSheet.absoluteFill}
       />
@@ -1793,13 +1794,13 @@ const CityOutlines = memo(function CityOutlines({
       <Layer
         id="explore-city-outline-fill"
         type="fill"
-        paint={{ "fill-color": "#D66A42", "fill-opacity": opacity(0.13) }}
+        paint={{ "fill-color": "#F4D35E", "fill-opacity": opacity(0.1) }}
       />
       <Layer
         id="explore-city-outline-line"
         type="line"
         paint={{
-          "line-color": "#D14A35",
+          "line-color": "#F4D35E",
           "line-width": 3.5,
           "line-opacity": opacity(1),
           "line-dasharray": [2, 1.5],
@@ -1828,7 +1829,7 @@ function FocusPin({ name }: { name: string | null }) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#EEE9D9" },
+  root: { flex: 1, backgroundColor: "#0E1B3D" },
   page: {
     justifyContent: "flex-end",
     paddingHorizontal: 16,
@@ -1854,7 +1855,10 @@ const styles = StyleSheet.create({
     fontFamily: explore.bodyBold,
     fontSize: 30,
     letterSpacing: -1,
-    color: explore.ink,
+    // The logo sits straight on the night map.
+    color: night.cream,
+    textShadowColor: night.deep,
+    textShadowRadius: 8,
   },
   logoDot: { color: explore.red },
   breadcrumbs: {

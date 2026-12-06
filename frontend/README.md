@@ -27,9 +27,20 @@ Configuration (Expo public environment variables, no secrets):
 
 Restart Metro after changing environment values.
 
+## Sign-in
+
+Nothing is reachable signed out. `src/auth.tsx` keeps the session token in secure storage (Keychain/Keystore) and checks it with `/me` at launch, showing "Can’t reach Join Me" with Try again if the API is down. `src/api.ts` adds the token to every request, the WebSocket and long poll, and returns to sign-in on any 401. `src/SignInScreen.tsx` has the welcome card (Google, Apple, email sign-up, sign-in), sign-up with a password, a 6-digit code with one-time-code autofill and a 30-second resend timer, sign-in, and forgot/reset password. Behind it `src/WelcomeScene.tsx` flies the 3D map between six Lahore hangout places, each with a sample plan (drag to orbit); the card flips between steps and the floating cards follow the phone’s tilt. Reduce Motion turns the motion off. The rules are in `../docs/plan.md` "Sign-in".
+
+In development, sign up with any email and read the code from the API log ("verify_email code for …").
+
+Google and Apple are off until configured; `app.config.js` adds their native config only then, so rebuild the development build after changing these:
+
+- `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` and `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`: OAuth client IDs from Google Cloud console (the API's `GOOGLE_CLIENT_IDS` must include the web one). Android also needs an Android OAuth client with the signing key's SHA-1.
+- `EXPO_PUBLIC_APPLE_SIGN_IN=true`: adds the Sign in with Apple entitlement (iOS only). Expo applies expo-apple-authentication's plugin automatically, so without this setting `app.config.js` removes the entitlement again. The App ID needs the capability, which needs a paid Apple developer account; the API's `APPLE_CLIENT_IDS` must be the bundle ID.
+
 ## Connected map behavior
 
-Explore loads Lahore's districts, places and upcoming events from the hierarchy API. The map follows the cards and takes no gestures of its own; selecting districts and events updates the camera and highlights. Each level (city, district, place) is its own feed page, side by side: a sideways swipe drags the next level in 1:1 and the level either side is kept built. Holding and dragging the rail's dots scrubs through districts or places. Loading, empty, failed-request and retry states are present. No location permission or sign-in is requested. Map attribution remains enabled.
+Explore loads Lahore's districts, places and upcoming events from the hierarchy API. The map follows the cards and takes no gestures of its own; selecting districts and events updates the camera and highlights. Each level (city, district, place) is its own feed page, side by side: a sideways swipe drags the next level in 1:1 and the level either side is kept built. Holding and dragging the rail's dots scrubs through districts or places. Loading, empty, failed-request and retry states are present. No location permission is requested. Map attribution remains enabled.
 
 Places come from OpenStreetMap through a weekly backend job (`../backend/seeds/lahore_osm_places.sql`). Event browsing, creation from a place, joining/leaving and details are connected. Hostel Cup, fake settings and sample action sheets have been removed.
 
@@ -37,17 +48,17 @@ Checks: `pnpm exec expo lint index.ts src` and `pnpm exec tsc --noEmit`.
 
 Explore shows the coming seven days through Lahore district and place cards. District feeds include up to 20 events per place. There is no place page in the app for now (removed 2026-11-04); the API still serves place views, which the district feed loads for the place card in view. Cancelled, completed and elapsed events are excluded from Explore but remain available by API ID and in Your events.
 
-To create an event, scroll the district feed to a place and choose **+ Start something** on its card (available once that place's view has loaded). Enter title, type, YYYY-MM-DD date, 24-hour HH:mm start time, optional place spot and positive capacity including the host. Time uses the phone’s local zone and is sent as an ISO timestamp. The API assigns the demo user; load backend demo data first. Submission blocks repeated taps, preserves values on errors and reuses its request receipt when confirming an uncertain result.
+To create an event, scroll the district feed to a place and choose **+ Start something** on its card (available once that place's view has loaded). Enter title, type, YYYY-MM-DD date, 24-hour HH:mm start time, optional place spot and positive capacity including the host. Time uses the phone’s local zone and is sent as an ISO timestamp. The API makes the signed-in user the host. Submission blocks repeated taps, preserves values on errors and reuses its request receipt when confirming an uncertain result.
 
-Event details show Join, Leave, Full, Joining closed, or host information using the API’s demo-user viewer flags. Both actions block repeated taps, refresh roster/capacity and Explore after the request, and reconcile uncertain failures with the server. Hosts cannot leave; non-host leaves are allowed regardless of status/time. Sign-in remains deferred; Your events, host editing/cancellation and host signup insights are connected.
+Event details show Join, Leave, Full, Joining closed, or host information using the API’s viewer flags for the signed-in user. Both actions block repeated taps, refresh roster/capacity and Explore after the request, and reconcile uncertain failures with the server. Hosts cannot leave; non-host leaves are allowed regardless of status/time. Your events, host editing/cancellation and host signup insights are connected.
 
 Your events uses `GET /me/events?section=upcoming|past&offset=0` (50 events/page, nullable `next_offset`). Hosted and joined events are included independently of Explore. Past includes cancelled/completed/elapsed events. `PUT /events/{id}/cancellation` lets only the configured demo host cancel upcoming scheduled events; repeat cancellation succeeds. The roster is retained, and cancellation locks the same event row as participation. Native details reconcile after changes and refresh Your events/Explore. No notification delivery is added.
 
-Participant event chat opens from event details after joining (hosts are participants). History loads 50 at a time; the shared WebSocket connection delivers updates and recovers gaps, with long polling when sockets are unavailable. Older messages retain scroll position; new messages offer a jump when reading history. Drafts and pending sends remain in memory when closing/reopening chat for the same mounted event; retries reuse the same UUID. Cancelled/completed events show read-only history. Push and sign-in remain deferred.
+Participant event chat opens from event details after joining (hosts are participants). History loads 50 at a time; the shared WebSocket connection delivers updates and recovers gaps, with long polling when sockets are unavailable. Older messages retain scroll position; new messages offer a jump when reading history. Drafts and pending sends remain in memory when closing/reopening chat for the same mounted event; retries reuse the same UUID. Cancelled/completed events show read-only history. Push remains deferred.
 
 ## Basic profile
 
-The You tab loads the server-configured demo user with GET /me. Edit name opens a single field with Save/Cancel; PATCH /me trims and validates 1–100 Unicode characters on one line, returns the saved profile and uses the existing automatic timestamps. Failed/uncertain saves retain the draft for retry; Cancel reloads the saved name. Personal activity, event goals, milestones and monthly recap are connected. No fake campus verification, account actions or notification settings are shown. Sign-in stays deferred.
+The You tab loads the signed-in user with GET /me and shows their email and Sign out. Edit name opens a single field with Save/Cancel; PATCH /me trims and validates 1–100 Unicode characters on one line, returns the saved profile and uses the existing automatic timestamps. Failed/uncertain saves retain the draft for retry; Cancel reloads the saved name. Personal activity, event goals, milestones and monthly recap are connected. No fake campus verification, account actions or notification settings are shown.
 
 ## Activity tracking
 

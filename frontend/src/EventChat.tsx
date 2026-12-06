@@ -16,6 +16,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { apiFetch } from "./api";
 
 type Message = {
   event_id: string;
@@ -180,7 +181,7 @@ export default function EventChat({
         const query = cursor
           ? `?${older ? "before" : "after"}=${encodeURIComponent(cursor)}`
           : "";
-        const response = await fetch(
+        const response = await apiFetch(
           `${apiURL}/events/${eventID}/messages${query}`,
           { signal: controller.signal },
         );
@@ -275,7 +276,7 @@ export default function EventChat({
     sendControllers.current.add(controller);
     const timeout = setTimeout(() => controller.abort(), 12000);
     try {
-      const response = await fetch(`${apiURL}/events/${eventID}/messages`, {
+      const response = await apiFetch(`${apiURL}/events/${eventID}/messages`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
