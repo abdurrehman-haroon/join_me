@@ -34,7 +34,7 @@ export function useShareEvent() {
   return (
     event: ShareableEvent,
     via: ShareVia,
-    source: "celebration" | "event_details",
+    source: "celebration" | "event_details" | "happenings",
     referrerInteractionID: string,
   ) => {
     queue.record({

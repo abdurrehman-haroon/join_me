@@ -19,14 +19,17 @@ import {
   Text,
   View,
 } from "react-native";
-import EventDetails from "./EventDetails";
+import EventDetails, { HappeningOverlay } from "./EventDetails";
 import { ActivitiesProvider } from "./ActivitiesProvider";
 import { RealtimeProvider } from "./RealtimeProvider";
-import ExploreScreen from "./ExploreScreen";
+import ExploreScreen, { type ExploreHandle } from "./ExploreScreen";
 import { explore as theme } from "./ExploreCards";
+import { HappeningsProvider, useHappenings } from "./HappeningsProvider";
+import HappeningsScreen from "./HappeningsScreen";
+import { ShowOnMapProvider, type Arrival } from "./showOnMap";
 import YouScreen from "./YouScreen";
 
-type Tab = "explore" | "you";
+type Tab = "explore" | "happenings" | "you";
 
 export default function NativeApp() {
   const [loaded, fontError] = useFonts({
@@ -53,8 +56,23 @@ export default function NativeApp() {
     return () => subscription.remove();
   }, []);
   // The ＋ is an action, not a tab: Explore opens the create form over itself.
-  const explore = useRef<{ startCreating: () => void }>(null);
+  const explore = useRef<ExploreHandle>(null);
   const [exploreOpenedByCreate, setExploreOpenedByCreate] = useState(false);
+  // A plan posted on another tab, which Explore opens on.
+  const [arrival, setArrival] = useState<Arrival | null>(null);
+  // Counts up to close whatever a banner opened over the tabs.
+  const [overlay, setOverlay] = useState(0);
+  function showOnMap(plan: Arrival) {
+    setLinkedEventID(null);
+    setOverlay((value) => value + 1);
+    if (tab === "explore") {
+      explore.current?.land(plan);
+      return;
+    }
+    setExploreOpenedByCreate(false);
+    setArrival(plan);
+    setTab("explore");
+  }
   if (!loaded && !fontError)
     return (
       <View style={styles.loading}>
@@ -65,61 +83,74 @@ export default function NativeApp() {
     <GestureHandlerRootView style={styles.root}>
       <ActivitiesProvider>
         <RealtimeProvider>
-          <View style={styles.root}>
-            {tab === "explore" && (
-              <ExploreScreen
-                ref={explore}
-                openedByCreate={exploreOpenedByCreate}
-              />
-            )}
-            {tab === "you" && <YouScreen />}
-            <View style={styles.tabBar} accessibilityRole="tablist">
-              <TabButton
-                label="Explore"
-                selected={tab === "explore"}
-                onPress={() => {
-                  setExploreOpenedByCreate(false);
-                  setTab("explore");
-                }}
-                icon={(color) => <PinIcon color={color} />}
-              />
-              <View style={styles.tabButton}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Create an event"
-                  onPress={() => {
-                    if (tab === "explore") {
-                      explore.current?.startCreating();
-                    } else {
-                      setExploreOpenedByCreate(true);
+          <HappeningsProvider>
+            <ShowOnMapProvider value={showOnMap}>
+              <View style={styles.root}>
+                {tab === "explore" && (
+                  <ExploreScreen
+                    ref={explore}
+                    openedByCreate={exploreOpenedByCreate}
+                    arrival={arrival}
+                  />
+                )}
+                {tab === "happenings" && <HappeningsScreen />}
+                {tab === "you" && <YouScreen />}
+                <View style={styles.tabBar} accessibilityRole="tablist">
+                  <TabButton
+                    label="Explore"
+                    selected={tab === "explore"}
+                    onPress={() => {
+                      setExploreOpenedByCreate(false);
+                      setArrival(null);
                       setTab("explore");
-                    }
-                  }}
-                  style={({ pressed }) => [
-                    styles.createButton,
-                    pressed && styles.createButtonPressed,
-                  ]}
-                >
-                  {/* Drawn rather than a "+" glyph, which sits off-centre in most fonts. */}
-                  <View style={styles.plusBar} />
-                  <View style={[styles.plusBar, styles.plusBarDown]} />
-                </Pressable>
+                    }}
+                    icon={(color) => <PinIcon color={color} />}
+                  />
+                  <View style={styles.tabButton}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Create an event"
+                      onPress={() => {
+                        if (tab === "explore") {
+                          explore.current?.startCreating();
+                        } else {
+                          setExploreOpenedByCreate(true);
+                          setArrival(null);
+                          setTab("explore");
+                        }
+                      }}
+                      style={({ pressed }) => [
+                        styles.createButton,
+                        pressed && styles.createButtonPressed,
+                      ]}
+                    >
+                      {/* Drawn rather than a "+" glyph, which sits off-centre in most fonts. */}
+                      <View style={styles.plusBar} />
+                      <View style={[styles.plusBar, styles.plusBarDown]} />
+                    </Pressable>
+                  </View>
+                  <HappeningsTab
+                    selected={tab === "happenings"}
+                    onPress={() => setTab("happenings")}
+                  />
+                  <TabButton
+                    label="You"
+                    selected={tab === "you"}
+                    onPress={() => setTab("you")}
+                    icon={(color) => <PersonIcon color={color} />}
+                  />
+                </View>
+                {linkedEventID && (
+                  <LinkedEvent
+                    key={linkedEventID}
+                    id={linkedEventID}
+                    onClose={() => setLinkedEventID(null)}
+                  />
+                )}
+                <HappeningOverlay key={overlay} />
               </View>
-              <TabButton
-                label="You"
-                selected={tab === "you"}
-                onPress={() => setTab("you")}
-                icon={(color) => <PersonIcon color={color} />}
-              />
-            </View>
-            {linkedEventID && (
-              <LinkedEvent
-                key={linkedEventID}
-                id={linkedEventID}
-                onClose={() => setLinkedEventID(null)}
-              />
-            )}
-          </View>
+            </ShowOnMapProvider>
+          </HappeningsProvider>
         </RealtimeProvider>
       </ActivitiesProvider>
     </GestureHandlerRootView>
@@ -164,7 +195,7 @@ function LinkedEvent({ id, onClose }: { id: string; onClose: () => void }) {
     );
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.linkScrim} onPress={onClose}>
+      <Pressable accessible={false} style={styles.linkScrim} onPress={onClose}>
         <View style={styles.linkCard}>
           <Text style={styles.linkTitle}>
             This plan isn&apos;t available anymore
@@ -190,9 +221,12 @@ function TabButton({
   selected,
   onPress,
   icon,
+  count = 0,
 }: {
   label: string;
   selected: boolean;
+  // The red count on the icon; none at zero.
+  count?: number;
   onPress: () => void;
   icon: (color: string) => ReactNode;
 }) {
@@ -201,13 +235,42 @@ function TabButton({
     <Pressable
       accessibilityRole="tab"
       accessibilityState={{ selected }}
-      accessibilityLabel={label}
+      accessibilityLabel={count ? `${label}, ${count} new` : label}
       onPress={onPress}
       style={styles.tabButton}
     >
-      <View style={styles.iconBox}>{icon(color)}</View>
+      <View style={styles.iconBox}>
+        {icon(color)}
+        {count > 0 && (
+          <View style={styles.badge}>
+            <Text style={styles.badgeText}>{count > 9 ? "9+" : count}</Text>
+          </View>
+        )}
+      </View>
       <Text style={[styles.tabLabel, { color }]}>{label}</Text>
     </Pressable>
+  );
+}
+
+function HappeningsTab({
+  selected,
+  onPress,
+}: {
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const { page, chats } = useHappenings();
+  return (
+    <TabButton
+      label="Happenings"
+      selected={selected}
+      onPress={onPress}
+      // The screen itself shows what is new while it is open.
+      count={
+        selected ? 0 : (page?.unseen_count ?? 0) + (chats?.unread_chats ?? 0)
+      }
+      icon={(color) => <BellIcon color={color} />}
+    />
   );
 }
 
@@ -216,6 +279,17 @@ function PinIcon({ color }: { color: string }) {
   return (
     <View style={[styles.pin, { borderColor: color }]}>
       <View style={[styles.pinHole, { borderColor: color }]} />
+    </View>
+  );
+}
+
+// A bell: dome, rim and clapper.
+function BellIcon({ color }: { color: string }) {
+  return (
+    <View style={styles.bell}>
+      <View style={[styles.bellDome, { borderColor: color }]} />
+      <View style={[styles.bellRim, { backgroundColor: color }]} />
+      <View style={[styles.bellClapper, { backgroundColor: color }]} />
     </View>
   );
 }
@@ -272,6 +346,37 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   pinHole: { width: 6, height: 6, borderRadius: 3, borderWidth: 2 },
+  badge: {
+    position: "absolute",
+    top: -5,
+    left: 15,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.red,
+    borderWidth: 1.5,
+    borderColor: theme.paper,
+  },
+  badgeText: {
+    fontFamily: theme.bodyBold,
+    fontSize: 10,
+    lineHeight: 13,
+    color: theme.cream,
+  },
+  bell: { alignItems: "center" },
+  bellDome: {
+    width: 15,
+    height: 15,
+    borderWidth: 2.2,
+    borderBottomWidth: 0,
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
+  },
+  bellRim: { width: 21, height: 2.2, borderRadius: 1 },
+  bellClapper: { width: 6, height: 3, borderRadius: 1.5, marginTop: 1.5 },
   person: { alignItems: "center", gap: 2 },
   personHead: { width: 10, height: 10, borderRadius: 5, borderWidth: 2.2 },
   personBody: {

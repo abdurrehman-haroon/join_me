@@ -15,6 +15,9 @@ SELECT CASE sqlc.arg(trackable_type)::activity_trackable_type
     WHEN 'event' THEN EXISTS(SELECT 1 FROM events WHERE events.id = sqlc.arg(trackable_id))
     WHEN 'place' THEN EXISTS(SELECT 1 FROM places WHERE places.id = sqlc.arg(trackable_id))
     WHEN 'area' THEN EXISTS(SELECT 1 FROM areas WHERE areas.id = sqlc.arg(trackable_id))
+    -- Only your own happenings.
+    WHEN 'happening' THEN EXISTS(SELECT 1 FROM happenings
+        WHERE happenings.id = sqlc.arg(trackable_id) AND happenings.user_id = sqlc.arg(user_id))
 END::boolean AS target_exists;
 
 -- name: LockActivityRequest :exec

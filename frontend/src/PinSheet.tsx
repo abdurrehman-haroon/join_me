@@ -4,13 +4,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { explore as theme } from "./ExploreCards";
 import { formatDistance, type LngLat } from "./location";
+import SwitchRow from "./SwitchRow";
 
 // The kinds people can pick; anything else is typed and stored as written.
 export const approvedKinds: [string, string][] = [
@@ -254,21 +254,14 @@ export default function PinSheet({
           style={styles.input}
         />
       )}
-      <View style={styles.private}>
-        <View style={styles.privateText}>
-          <Text style={styles.privateTitle}>Private place, like a home</Text>
-          <Text style={styles.muted}>
-            Only you will find it in search and on this map.
-          </Text>
-        </View>
-        <Switch
-          accessibilityLabel="Private place"
-          value={isPrivate}
-          onValueChange={setPrivate}
-          trackColor={{ true: theme.ink, false: theme.line }}
-          thumbColor={theme.cream}
-        />
-      </View>
+      <SwitchRow
+        title="Private place, like a home"
+        note="Only you will find it in search and on this map."
+        label="Private place"
+        value={isPrivate}
+        onChange={setPrivate}
+        color={theme.ink}
+      />
       <Pressable
         accessibilityRole="button"
         disabled={!nameOK || !kindOK}
@@ -364,14 +357,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
-  private: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    marginTop: 6,
-  },
-  privateText: { flex: 1, gap: 2 },
-  privateTitle: { fontFamily: theme.bodyBold, fontSize: 14, color: theme.ink },
   use: {
     marginTop: 8,
     backgroundColor: theme.red,

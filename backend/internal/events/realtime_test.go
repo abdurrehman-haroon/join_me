@@ -218,24 +218,35 @@ func TestRealtimeDeliveryAndRecovery(t *testing.T) {
 
 	// Long polling waits, then wakes on a committed event change.
 	completed := make(chan *http.Response, 1)
-	go func() {
+	poll := func() {
 		response, _ := http.Get(hostServer.URL + "/realtime?target_type=event_details&target_id=" + eventID + "&after=2")
 		completed <- response
-	}()
-	edit := fmt.Sprintf(`{"title":"Live edited","starts_at":%q,"capacity":8}`, time.Now().Add(3*time.Hour).UTC().Format(time.RFC3339))
+	}
+	go poll()
+	edit := fmt.Sprintf(`{"title":"Live edited","starts_at":%q,"ends_at":%q,"capacity":8}`,
+		time.Now().Add(3*time.Hour).UTC().Format(time.RFC3339), time.Now().Add(5*time.Hour).UTC().Format(time.RFC3339))
 	call(host, "PATCH", "/events/"+eventID, edit, 204)
-	select {
-	case response := <-completed:
-		if response == nil {
-			t.Fatal("long poll failed")
+	for deadline, woken := time.After(5*time.Second), false; !woken; {
+		select {
+		case response := <-completed:
+			if response == nil {
+				t.Fatal("long poll failed")
+			}
+			var frame realtime.Frame
+			err = json.NewDecoder(response.Body).Decode(&frame)
+			response.Body.Close()
+			if err == nil && response.StatusCode == 200 && frame.Sequence == "2" {
+				// The departure above was published late and woke it first; clients just poll again.
+				go poll()
+				continue
+			}
+			if err != nil || response.StatusCode != 200 || frame.Sequence != "3" {
+				t.Fatalf("long poll: %d %+v %v", response.StatusCode, frame, err)
+			}
+			woken = true
+		case <-deadline:
+			t.Fatal("long poll did not wake")
 		}
-		defer response.Body.Close()
-		var frame realtime.Frame
-		if err = json.NewDecoder(response.Body).Decode(&frame); err != nil || response.StatusCode != 200 || frame.Sequence != "3" {
-			t.Fatalf("long poll: %d %+v %v", response.StatusCode, frame, err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("long poll did not wake")
 	}
 	// Cancelled chat metadata wakes even though the message sequence is unchanged.
 	chatPoll := make(chan *http.Response, 1)

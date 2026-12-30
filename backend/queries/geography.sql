@@ -96,7 +96,7 @@ WITH district AS (
         (SELECT count(*) FROM upcoming_events WHERE upcoming_events.place_id = places.id) AS upcoming_event_count,
         COALESCE((SELECT jsonb_agg(jsonb_build_object(
             'id', upcoming_events.id, 'title', upcoming_events.title, 'type', upcoming_events.type,
-            'starts_at', upcoming_events.starts_at, 'capacity', upcoming_events.capacity,
+            'starts_at', upcoming_events.starts_at, 'ends_at', upcoming_events.ends_at, 'capacity', upcoming_events.capacity,
             'host', jsonb_build_object('id', upcoming_events.host_id, 'display_name', upcoming_events.host_name),
             'place', jsonb_build_object('id', places.id, 'name', places.name, 'slug', places.slug,
                 'district', jsonb_build_object('slug', district.slug, 'name', district.name),
@@ -185,7 +185,7 @@ SELECT jsonb_build_object(
     'truncated', (SELECT count(*) > 100 FROM upcoming_events),
     'events', COALESCE((SELECT jsonb_agg(jsonb_build_object(
         'id', upcoming_events.id, 'title', upcoming_events.title, 'type', upcoming_events.type,
-        'starts_at', upcoming_events.starts_at, 'capacity', upcoming_events.capacity,
+        'starts_at', upcoming_events.starts_at, 'ends_at', upcoming_events.ends_at, 'capacity', upcoming_events.capacity,
         'host', jsonb_build_object('id', upcoming_events.host_id, 'display_name', upcoming_events.host_name),
         'place', jsonb_build_object('id', place.id, 'name', place.name, 'slug', place.slug,
             'district', jsonb_build_object('slug', place.district_slug, 'name', place.district_name),

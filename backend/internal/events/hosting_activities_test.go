@@ -18,7 +18,7 @@ import (
 func testHostingActivities(t *testing.T, pool *pgxpool.Pool, call func(string, string, string, string) *httptest.ResponseRecorder, attendee pgtype.UUID) {
 	ctx := context.Background()
 	start := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
-	body := fmt.Sprintf(`{"place_id":"00000000-0000-4000-8000-000000000100","title":"Private original title","type":"football","starts_at":%q,"capacity":4}`, start.Format(time.RFC3339))
+	body := fmt.Sprintf(`{"place_id":"00000000-0000-4000-8000-000000000100","title":"Private original title","type":"football","starts_at":%q,"ends_at":%q,"capacity":4}`, start.Format(time.RFC3339), start.Add(2*time.Hour).Format(time.RFC3339))
 	response := call("POST", "/events", body, "")
 	if response.Code != 201 {
 		t.Fatal(response.Body.String())
@@ -30,7 +30,7 @@ func testHostingActivities(t *testing.T, pool *pgxpool.Pool, call func(string, s
 		t.Fatal(err)
 	}
 	path := "/events/" + created.ID
-	edit := fmt.Sprintf(`{"title":"Private revised title","starts_at":%q,"capacity":1}`, start.Add(time.Hour).Format(time.RFC3339))
+	edit := fmt.Sprintf(`{"title":"Private revised title","starts_at":%q,"ends_at":%q,"capacity":1}`, start.Add(time.Hour).Format(time.RFC3339), start.Add(4*time.Hour).Format(time.RFC3339))
 	// Concurrent identical updates serialize under the event lock and emit one edit.
 	var wait sync.WaitGroup
 	for range 3 {
@@ -58,6 +58,7 @@ func testHostingActivities(t *testing.T, pool *pgxpool.Pool, call func(string, s
 			} `json:"title"`
 			Capacity struct{ Before, After int }       `json:"capacity"`
 			StartsAt struct{ Before, After time.Time } `json:"starts_at"`
+			EndsAt   struct{ Before, After time.Time } `json:"ends_at"`
 		} `json:"changes"`
 		Snapshot struct {
 			Capacity         int
@@ -69,7 +70,8 @@ func testHostingActivities(t *testing.T, pool *pgxpool.Pool, call func(string, s
 	if err := json.Unmarshal(details, &history); err != nil {
 		t.Fatal(err)
 	}
-	if !history.Changes.Title.Changed || history.Changes.Capacity.Before != 4 || history.Changes.Capacity.After != 1 || !history.Changes.StartsAt.Before.Equal(start) || !history.Changes.StartsAt.After.Equal(start.Add(time.Hour)) || history.Snapshot.Capacity != 1 || history.Snapshot.ParticipantCount != 1 || history.Snapshot.Status != "scheduled" {
+	if !history.Changes.Title.Changed || history.Changes.Capacity.Before != 4 || history.Changes.Capacity.After != 1 || !history.Changes.StartsAt.Before.Equal(start) || !history.Changes.StartsAt.After.Equal(start.Add(time.Hour)) ||
+		!history.Changes.EndsAt.Before.Equal(start.Add(2*time.Hour)) || !history.Changes.EndsAt.After.Equal(start.Add(4*time.Hour)) || history.Snapshot.Capacity != 1 || history.Snapshot.ParticipantCount != 1 || history.Snapshot.Status != "scheduled" {
 		t.Fatalf("incorrect history: %s", details)
 	}
 	if strings.Contains(string(details), "Private") {

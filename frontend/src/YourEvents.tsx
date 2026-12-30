@@ -9,6 +9,8 @@ import {
   View,
 } from "react-native";
 import EventDetails, { type EventSummary } from "./EventDetails";
+import RepeatPlan from "./RepeatPlan";
+import { formatClock, isHappeningNow } from "./planTimes";
 
 const apiURL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8080";
 type EventPage = { events: EventSummary[]; next_offset: number | null };
@@ -16,11 +18,15 @@ type EventPage = { events: EventSummary[]; next_offset: number | null };
 function EventSection({
   section,
   onSelect,
+  onRepeat,
 }: {
   section: "upcoming" | "past";
   onSelect: (id: string) => void;
+  onRepeat?: (id: string) => void;
 }) {
   const [events, setEvents] = useState<EventSummary[]>([]);
+  // When the list arrived, for "Happening now".
+  const [loadedAt, setLoadedAt] = useState(0);
   const [offset, setOffset] = useState(0);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -53,6 +59,7 @@ function EventSection({
                   ),
                 ],
           );
+          setLoadedAt(Date.now());
           setNextOffset(page.next_offset);
         }
       } catch (failure) {
@@ -81,34 +88,51 @@ function EventSection({
       </Text>
       {section === "past" && (
         <Text style={styles.muted}>
-          Cancelled, completed and events whose start time has passed.
+          Cancelled events and ones that have finished.
         </Text>
       )}
       {events.map((event) => (
-        <Pressable
-          accessibilityRole="button"
-          key={event.id}
-          onPress={() => onSelect(event.id)}
-          style={styles.card}
-        >
-          <Text style={styles.kicker}>
-            {event.type.toUpperCase()} · {event.status.name.toUpperCase()}
-          </Text>
-          <Text style={styles.title}>{event.title}</Text>
-          <Text style={styles.body}>{event.place.name}</Text>
-          <Text style={styles.body}>
-            {new Date(event.starts_at).toLocaleString([], {
-              month: "short",
-              day: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-            })}
-          </Text>
-          <Text style={styles.muted}>
-            Hosted by {event.host.display_name} · {event.participant_count}/
-            {event.capacity} participants
-          </Text>
-        </Pressable>
+        <View key={event.id} style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => onSelect(event.id)}
+            style={styles.cardText}
+          >
+            <Text style={styles.kicker}>
+              {event.type.toUpperCase()} ·{" "}
+              {isHappeningNow(event, loadedAt)
+                ? "HAPPENING NOW"
+                : section === "past" && event.status.slug === "scheduled"
+                  ? "FINISHED"
+                  : event.status.name.toUpperCase()}
+            </Text>
+            <Text style={styles.title}>{event.title}</Text>
+            <Text style={styles.body}>{event.place.name}</Text>
+            <Text style={styles.body}>
+              {new Date(event.starts_at).toLocaleString([], {
+                month: "short",
+                day: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+              })}{" "}
+              – {formatClock(event.ends_at)}
+            </Text>
+            <Text style={styles.muted}>
+              Hosted by {event.host.display_name} · {event.participant_count}/
+              {event.capacity} participants
+            </Text>
+          </Pressable>
+          {onRepeat && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Do ${event.title} again`}
+              onPress={() => onRepeat(event.id)}
+              style={styles.again}
+            >
+              <Text style={styles.againText}>Do it again</Text>
+            </Pressable>
+          )}
+        </View>
       ))}
       {loading && <ActivityIndicator color="#E3342F" />}
       {!!error && (
@@ -156,6 +180,8 @@ export default function YourEvents({
   embedded?: boolean;
 }) {
   const [eventID, setEventID] = useState<string | null>(null);
+  // Kept out here: the lists start over whenever the app comes back into view.
+  const [repeatingID, setRepeatingID] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
@@ -190,8 +216,18 @@ export default function YourEvents({
           key={`past-${refresh}`}
           section="past"
           onSelect={setEventID}
+          onRepeat={setRepeatingID}
         />
       </ScrollView>
+      {repeatingID && (
+        <RepeatPlan
+          key={repeatingID}
+          eventID={repeatingID}
+          apiURL={apiURL}
+          entry="repeat_past_list"
+          onClose={() => setRepeatingID(null)}
+        />
+      )}
       {eventID && (
         <EventDetails
           key={eventID}
@@ -238,6 +274,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#D2D9B8",
   },
+  cardText: { gap: 10 },
+  again: {
+    alignSelf: "flex-start",
+    backgroundColor: "#203E30",
+    borderRadius: 22,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
+  againText: { color: "#FFF8E8", fontSize: 14, fontFamily: "DMSans_700Bold" },
   title: {
     fontFamily: "BarlowCondensed_800ExtraBold",
     fontSize: 32,

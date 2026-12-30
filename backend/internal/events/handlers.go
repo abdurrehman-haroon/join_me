@@ -74,6 +74,17 @@ func (place *newPlace) validate() error {
 	return nil
 }
 
+// validateLength checks when a plan ends against when it starts.
+func validateLength(startsAt, endsAt time.Time) error {
+	if !endsAt.After(startsAt) {
+		return errors.New("end time must be after the start")
+	}
+	if endsAt.Sub(startsAt) > 24*time.Hour {
+		return errors.New("a plan can last at most 24 hours")
+	}
+	return nil
+}
+
 func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request) {
 	tracking, trackingErr := activities.ReadRequestContext(request)
 	if trackingErr != nil {
@@ -87,7 +98,11 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 		Title    string    `json:"title"`
 		Type     string    `json:"type"`
 		StartsAt time.Time `json:"starts_at"`
+		EndsAt   time.Time `json:"ends_at"`
 		Capacity int32     `json:"capacity"`
+		// Posting a finished plan again, and whether to tell the people who were in it.
+		RepeatOf   string `json:"repeat_of,omitempty"`
+		TellPeople bool   `json:"tell_people,omitempty"`
 	}
 	request.Body = http.MaxBytesReader(w, request.Body, 16384)
 	decoder := json.NewDecoder(request.Body)
@@ -114,6 +129,10 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 		http.Error(w, "start time must be in the future", http.StatusBadRequest)
 		return
 	}
+	if err := validateLength(input.StartsAt, input.EndsAt); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if input.Capacity < 1 {
 		http.Error(w, "capacity must be positive and includes the host", http.StatusBadRequest)
 		return
@@ -138,6 +157,16 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 			http.Error(w, "invalid spot ID", http.StatusBadRequest)
 			return
 		}
+	}
+	var repeatOf pgtype.UUID
+	if input.RepeatOf != "" {
+		if err := repeatOf.Scan(input.RepeatOf); err != nil || !repeatOf.Valid {
+			http.Error(w, "invalid plan to repeat", http.StatusBadRequest)
+			return
+		}
+	} else if input.TellPeople {
+		http.Error(w, "tell_people needs repeat_of", http.StatusBadRequest)
+		return
 	}
 	// Host and initial status are server-owned; sign-in replaces this demo identity later.
 	if !handler.DemoUserID.Valid {
@@ -225,9 +254,43 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 			return
 		}
 	}
+	if input.NewPlace == nil {
+		allowed, placeErr := queries.CanUsePlace(request.Context(), database.CanUsePlaceParams{ID: placeID, UserID: handler.DemoUserID})
+		if errors.Is(placeErr, pgx.ErrNoRows) {
+			http.Error(w, "place not found", http.StatusNotFound)
+			return
+		}
+		if placeErr != nil {
+			log.Printf("check place: %v", placeErr)
+			http.Error(w, "could not create event", http.StatusInternalServerError)
+			return
+		}
+		if !allowed {
+			http.Error(w, "You can't make a plan at this place. Pick another one.", http.StatusForbidden)
+			return
+		}
+	}
+	if repeatOf.Valid {
+		if err = checkRepeat(request.Context(), queries, repeatOf, handler.DemoUserID); err != nil {
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				http.Error(w, "plan to repeat not found", http.StatusNotFound)
+			case errors.Is(err, errNotInPlan):
+				http.Error(w, err.Error(), http.StatusForbidden)
+			case errors.Is(err, errPlanNotOver):
+				http.Error(w, err.Error(), http.StatusConflict)
+			default:
+				log.Printf("check repeated plan: %v", err)
+				http.Error(w, "could not create event", http.StatusInternalServerError)
+			}
+			return
+		}
+	}
 	event, err := queries.CreateEvent(request.Context(), database.CreateEventParams{
 		HostID: handler.DemoUserID, PlaceID: placeID, SpotID: spotID, StatusID: statusID, Title: input.Title,
-		Type: input.Type, StartsAt: pgtype.Timestamptz{Time: input.StartsAt, Valid: true}, Capacity: input.Capacity,
+		Type: input.Type, StartsAt: pgtype.Timestamptz{Time: input.StartsAt, Valid: true},
+		EndsAt: pgtype.Timestamptz{Time: input.EndsAt, Valid: true}, Capacity: input.Capacity,
+		RepeatedFrom: repeatOf,
 	})
 	if err != nil {
 		var postgresError *pgconn.PgError
@@ -248,8 +311,27 @@ func (handler Handler) CreateEvent(w http.ResponseWriter, request *http.Request)
 		http.Error(w, "could not create event", http.StatusInternalServerError)
 		return
 	}
+	details := map[string]any{"request_hash": requestHash}
+	if input.NewPlace != nil {
+		details["new_place"] = true
+	}
+	if repeatOf.Valid {
+		told, repeatErr := recordRepeatHappenings(request.Context(), queries, repeatOf, event.ID, handler.DemoUserID, input.TellPeople)
+		if repeatErr != nil {
+			log.Printf("record repeat happenings: %v", repeatErr)
+			http.Error(w, "could not create event", http.StatusInternalServerError)
+			return
+		}
+		details["repeat_of"], details["people_told"] = repeatOf, told
+	}
 	if err = activities.RecordOutcome(request.Context(), queries, handler.DemoUserID, event.ID,
-		database.ActivityActionEventCreated, database.ActivitySourceEventForm, tracking, createdDetails(requestHash, input.NewPlace != nil)); err == nil {
+		database.ActivityActionEventCreated, database.ActivitySourceEventForm, tracking, details); err == nil {
+		err = scheduleReminders(request.Context(), queries, event.ID, time.Now(), input.StartsAt)
+	}
+	if err == nil {
+		err = scheduleRepeatQuestion(request.Context(), queries, event.ID, input.EndsAt)
+	}
+	if err == nil {
 		err = recordEventUpdate(request.Context(), queries, event.ID)
 	}
 	if err == nil {
@@ -366,6 +448,7 @@ func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.
 		}
 	}
 	var changed int64
+	var planIsFull bool
 	if request.Method == http.MethodDelete {
 		if event.HostID == handler.DemoUserID {
 			http.Error(w, "the host cannot leave their event", http.StatusConflict)
@@ -408,6 +491,7 @@ func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.
 				return
 			}
 			changed, err = queries.JoinEvent(request.Context(), database.JoinEventParams{EventID: eventID, UserID: handler.DemoUserID})
+			planIsFull = participation.ParticipantCount+1 >= int64(event.Capacity)
 		}
 	}
 	if err != nil {
@@ -423,6 +507,17 @@ func (handler Handler) ChangeParticipation(w http.ResponseWriter, request *http.
 		if err = activities.RecordOutcome(request.Context(), queries, handler.DemoUserID, eventID,
 			action, database.ActivitySourceEventDetails, tracking, nil); err != nil {
 			http.Error(w, "could not record participation", 500)
+			return
+		}
+		if request.Method == http.MethodPut {
+			err = recordJoinHappenings(request.Context(), queries, eventID, event.HostID, handler.DemoUserID, planIsFull)
+		} else if statusSlug == "scheduled" && event.StartsAt.Time.After(time.Now()) {
+			// Leaving a plan that is over or off is not news to its host.
+			err = recordLeaveHappenings(request.Context(), queries, eventID, event.HostID, handler.DemoUserID)
+		}
+		if err != nil {
+			log.Printf("record participation happenings: %v", err)
+			http.Error(w, "could not update participation", 500)
 			return
 		}
 		if err = recordEventUpdate(request.Context(), queries, eventID); err != nil {
@@ -554,6 +649,11 @@ func (handler Handler) CancelEvent(w http.ResponseWriter, request *http.Request)
 		http.Error(w, "could not cancel event", http.StatusInternalServerError)
 		return
 	}
+	if err = recordCancelHappenings(request.Context(), queries, eventID, event.HostID); err != nil {
+		log.Printf("record cancellation happenings: %v", err)
+		http.Error(w, "could not cancel event", http.StatusInternalServerError)
+		return
+	}
 	if err = recordEventUpdate(request.Context(), queries, eventID); err != nil {
 		log.Printf("record cancellation: %v", err)
 		http.Error(w, "could not cancel event", 500)
@@ -576,6 +676,7 @@ func (handler Handler) UpdateEvent(w http.ResponseWriter, request *http.Request)
 	var input struct {
 		Title    string    `json:"title"`
 		StartsAt time.Time `json:"starts_at"`
+		EndsAt   time.Time `json:"ends_at"`
 		Capacity int32     `json:"capacity"`
 	}
 	request.Body = http.MaxBytesReader(w, request.Body, 16384)
@@ -596,6 +697,10 @@ func (handler Handler) UpdateEvent(w http.ResponseWriter, request *http.Request)
 	}
 	if !input.StartsAt.After(time.Now()) {
 		http.Error(w, "start time must be in the future", http.StatusBadRequest)
+		return
+	}
+	if err := validateLength(input.StartsAt, input.EndsAt); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if input.Capacity < 1 {
@@ -662,7 +767,8 @@ func (handler Handler) UpdateEvent(w http.ResponseWriter, request *http.Request)
 		http.Error(w, "start time must be in the future", http.StatusBadRequest)
 		return
 	}
-	changed, err := queries.UpdateEvent(request.Context(), database.UpdateEventParams{ID: eventID, Title: input.Title, StartsAt: pgtype.Timestamptz{Time: input.StartsAt, Valid: true}, Capacity: input.Capacity})
+	changed, err := queries.UpdateEvent(request.Context(), database.UpdateEventParams{ID: eventID, Title: input.Title, StartsAt: pgtype.Timestamptz{Time: input.StartsAt, Valid: true},
+		EndsAt: pgtype.Timestamptz{Time: input.EndsAt, Valid: true}, Capacity: input.Capacity})
 	if err != nil {
 		log.Printf("update event: %v", err)
 		http.Error(w, "could not update event", http.StatusInternalServerError)
@@ -680,10 +786,26 @@ func (handler Handler) UpdateEvent(w http.ResponseWriter, request *http.Request)
 		if !event.StartsAt.Time.Equal(input.StartsAt.Truncate(time.Microsecond)) {
 			changes["starts_at"] = map[string]time.Time{"before": event.StartsAt.Time, "after": input.StartsAt.Truncate(time.Microsecond)}
 		}
+		if !event.EndsAt.Time.Equal(input.EndsAt.Truncate(time.Microsecond)) {
+			changes["ends_at"] = map[string]time.Time{"before": event.EndsAt.Time, "after": input.EndsAt.Truncate(time.Microsecond)}
+		}
 		if err = activities.RecordOutcome(request.Context(), queries, handler.DemoUserID, eventID,
 			database.ActivityActionEventEdited, database.ActivitySourceEventForm, activities.RequestContext{},
 			map[string]any{"changes": changes}); err != nil {
 			log.Printf("record edit activity: %v", err)
+			http.Error(w, "could not update event", http.StatusInternalServerError)
+			return
+		}
+		if !event.EndsAt.Time.Equal(input.EndsAt.Truncate(time.Microsecond)) {
+			if err = scheduleRepeatQuestion(request.Context(), queries, eventID, input.EndsAt); err != nil {
+				log.Printf("move repeat question: %v", err)
+				http.Error(w, "could not update event", http.StatusInternalServerError)
+				return
+			}
+		}
+		if err = recordEditHappenings(request.Context(), queries, eventID, event.HostID, event.StartsAt.Time,
+			input.StartsAt.Truncate(time.Microsecond), int64(input.Capacity) > participation.ParticipantCount); err != nil {
+			log.Printf("record edit happenings: %v", err)
 			http.Error(w, "could not update event", http.StatusInternalServerError)
 			return
 		}
@@ -740,10 +862,31 @@ func createPinnedPlace(ctx context.Context, queries *database.Queries, place new
 	return queries.CreatePinnedPlace(ctx, params)
 }
 
-func createdDetails(requestHash string, newPlace bool) map[string]any {
-	details := map[string]any{"request_hash": requestHash}
-	if newPlace {
-		details["new_place"] = true
+var (
+	errNotInPlan   = errors.New("only people who were in a plan can repeat it")
+	errPlanNotOver = errors.New("this plan isn't over yet")
+)
+
+// checkRepeat locks the old plan, so its morning-after question cannot go out meanwhile,
+// and checks this person may repeat it. A cancelled plan can be repeated straight away.
+func checkRepeat(ctx context.Context, queries *database.Queries, eventID, userID pgtype.UUID) error {
+	event, err := queries.LockEventForParticipation(ctx, eventID)
+	if err != nil {
+		return err
 	}
-	return details
+	participation, err := queries.GetEventParticipation(ctx, database.GetEventParticipationParams{EventID: eventID, UserID: userID})
+	if err != nil {
+		return err
+	}
+	if !participation.Joined {
+		return errNotInPlan
+	}
+	status, err := queries.GetEventStatusSlug(ctx, event.StatusID)
+	if err != nil {
+		return err
+	}
+	if status == "scheduled" && event.EndsAt.Time.After(time.Now()) {
+		return errPlanNotOver
+	}
+	return nil
 }

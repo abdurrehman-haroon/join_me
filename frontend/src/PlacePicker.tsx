@@ -12,8 +12,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Keyboard,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -234,6 +236,22 @@ export default function PlacePicker({
     checking: boolean;
   } | null>(null);
   const pinLookup = useRef<AbortController | null>(null);
+  // iOS slides its keyboard over the sheet, which then sits on top of it. Android
+  // shrinks the screen instead.
+  const [keyboard, setKeyboard] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== "ios") return;
+    const showing = Keyboard.addListener("keyboardWillShow", (event) =>
+      setKeyboard(event.endCoordinates.height),
+    );
+    const hiding = Keyboard.addListener("keyboardWillHide", () =>
+      setKeyboard(0),
+    );
+    return () => {
+      showing.remove();
+      hiding.remove();
+    };
+  }, []);
   // Where the fixed pin points: the middle of the map between the top bar and the sheet.
   const pinPoint: [number, number] | null = size.height
     ? [size.width / 2, 150 + (size.height - sheetHeight - 150) / 2]
@@ -265,6 +283,7 @@ export default function PlacePicker({
     }
   }
   async function startPin(via: PinVia, pressed?: { point: [number, number] }) {
+    Keyboard.dismiss();
     setSelected(null);
     setPin({ via, stage: "placing", at: null, district: null, checking: true });
     if (pressed && pinPoint && map.current) {
@@ -428,6 +447,12 @@ export default function PlacePicker({
     };
   }, [apiURL, typed, data, byID, here]);
 
+  // A different view of the map is a different list, so it starts at the top.
+  const list = useRef<FlatList<PickerPlace>>(null);
+  useEffect(() => {
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [bounds, group]);
+
   useEffect(() => {
     const place = selected?.place;
     if (!place || place.events === 0) return;
@@ -448,6 +473,8 @@ export default function PlacePicker({
 
   function changeQuery(text: string) {
     setQuery(text);
+    // The same words, as with a space added, are already searched for.
+    if (text.trim() === typed) return;
     setSelected(null);
     setSearchFailed(false);
     setSearching(!!text.trim());
@@ -517,6 +544,7 @@ export default function PlacePicker({
   );
 
   function select(place: PickerPlace, via: PickVia, position: number | null) {
+    Keyboard.dismiss();
     setSelected({ place, via, position });
     camera.current?.easeTo({
       center: place.coordinates,
@@ -878,8 +906,13 @@ export default function PlacePicker({
           style={[
             styles.sheet,
             pin?.stage === "naming" && {
-              height: Math.min(600, size.height * 0.78),
+              height: Math.min(
+                600,
+                size.height * 0.78,
+                size.height - keyboard - 70,
+              ),
             },
+            keyboard > 0 && { bottom: keyboard },
           ]}
         >
           <View style={styles.handle} />
@@ -1032,6 +1065,7 @@ export default function PlacePicker({
                           : `${inView.length} ${inView.length === 1 ? "place" : "places"} in view`}
               </Text>
               <FlatList
+                ref={list}
                 // New search results start at the top, not where the last list was scrolled.
                 key={results ? `search:${results.query}` : "in-view"}
                 data={inView}
@@ -1137,7 +1171,7 @@ function zoomFor([west, , east]: LngLatBounds) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: "#EEE9D9" },
-  top: { position: "absolute", top: 0, left: 0, right: 0, paddingTop: 44 },
+  top: { position: "absolute", top: 0, left: 0, right: 0, paddingTop: 56 },
   header: {
     flexDirection: "row",
     alignItems: "center",

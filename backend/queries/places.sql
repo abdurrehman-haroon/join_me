@@ -161,6 +161,12 @@ VALUES (sqlc.arg(area_id), sqlc.arg(name), sqlc.arg(type)::place_type,
     sqlc.arg(slug), 'user', 'unreviewed', sqlc.narg(created_by)::uuid, sqlc.narg(kind_text)::text)
 RETURNING id;
 
+-- name: CanUsePlace :one
+-- Private and rejected places can only be used by the person who made them.
+SELECT COALESCE(status = 'active' AND (created_by = sqlc.arg(user_id)::uuid
+    OR (created_by IS NULL AND review_status <> 'rejected')), false)::boolean
+FROM places WHERE id = sqlc.arg(id);
+
 -- name: EventsCreatedToday :one
 -- Events this person created through the app since midnight in Lahore. Seeded
 -- and imported events are not counted.

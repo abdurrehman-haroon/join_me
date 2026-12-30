@@ -43,6 +43,7 @@ import EventDetails, { type EventSummary } from "./EventDetails";
 import EventForm from "./EventForm";
 import type { PickerStart } from "./PlacePicker";
 import Celebration, { type CreatedEvent } from "./Celebration";
+import type { Arrival } from "./showOnMap";
 import { ShareButtons, useShareEvent } from "./share";
 import {
   DistrictCard,
@@ -127,14 +128,23 @@ const levelSwipeDistance = 60;
 // Space kept for the footer controls under each card.
 const footerHeight = 76;
 
+export type ExploreHandle = {
+  startCreating: () => void;
+  land: (arrival: Arrival) => void;
+};
+
 export default function ExploreScreen({
   ref,
   openedByCreate,
+  arrival,
 }: {
-  // The bottom-bar ＋ calls startCreating while Explore is in view.
-  ref: Ref<{ startCreating: () => void }>;
+  // While Explore is in view, the bottom-bar ＋ calls startCreating, and a plan posted
+  // from something open over it calls land.
+  ref: Ref<ExploreHandle>;
   // True when the ＋ was tapped on another tab and brought Explore up.
   openedByCreate: boolean;
+  // A plan posted on another tab, to land on once the city has loaded.
+  arrival: Arrival | null;
 }) {
   const { queue, sessionID, viewedAreas } = useActivities();
   const camera = useRef<CameraRef>(null);
@@ -197,6 +207,7 @@ export default function ExploreScreen({
     event: CreatedEvent;
     referrer: string;
   } | null>(null);
+  const [arriving, setArriving] = useState(arrival);
   const shareEvent = useShareEvent();
   // Remembers the focused card per level so going back returns to the same place.
   const [savedIndexes, setSavedIndexes] = useState<Record<string, number>>({});
@@ -311,6 +322,10 @@ export default function ExploreScreen({
   useImperativeHandle(
     ref,
     () => ({
+      land(plan) {
+        setEventID(null);
+        setArriving(plan);
+      },
       startCreating() {
         setCreating(
           focusedPlaceView
@@ -558,6 +573,15 @@ export default function ExploreScreen({
     return view?.events ?? place.events;
   }
 
+  // The plan just posted as its place now lists it, so an edit is shared as it stands
+  // and a cancelled plan is not shared at all.
+  const planToShare =
+    shareBar && districtSlug && focusedCard?.kind === "place"
+      ? placeEvents(focusedCard.place, districtSlug).find(
+          (event) => event.id === shareBar.event.id,
+        )
+      : undefined;
+
   // The event shown in a place's carousel, and where it happens.
   function selectedEvent(placeID: string, events: EventSummary[]) {
     return events[Math.min(selectedEvents[placeID] ?? 0, events.length - 1)];
@@ -718,15 +742,17 @@ export default function ExploreScreen({
     const timer = setTimeout(() => {
       setLanding(null);
       const card = cards[landingIndex];
-      if (card?.kind !== "place") {
+      const eventIndex =
+        card?.kind === "place"
+          ? placeEvents(card.place, landing.district).findIndex(
+              (event) => event.id === landing.eventID,
+            )
+          : -1;
+      if (eventIndex < 0)
         setNotice(
           "Your plan is more than a week away, so it isn't on the map yet.",
         );
-        return;
-      }
-      const eventIndex = placeEvents(card.place, landing.district).findIndex(
-        (event) => event.id === landing.eventID,
-      );
+      if (card?.kind !== "place") return;
       setSelectedEvents((selected) => ({
         ...selected,
         [card.place.id]: Math.max(0, eventIndex),
@@ -1618,35 +1644,26 @@ export default function ExploreScreen({
           </Pressable>
         </View>
       ) : null}
-      {shareBar &&
-        !landing &&
-        districtSlug === shareBar.event.place.district.slug &&
-        focusedCard?.kind === "place" &&
-        focusedCard.place.slug === shareBar.event.place.slug && (
-          <View style={styles.shareBar}>
-            <Text style={styles.shareBarText}>Share your plan</Text>
-            <ShareButtons
-              compact
-              onShare={(via) =>
-                shareEvent(
-                  shareBar.event,
-                  via,
-                  "celebration",
-                  shareBar.referrer,
-                )
-              }
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Hide sharing"
-              hitSlop={10}
-              onPress={() => setShareBar(null)}
-              style={styles.shareBarClose}
-            >
-              <Text style={styles.shareBarCloseText}>×</Text>
-            </Pressable>
-          </View>
-        )}
+      {shareBar && planToShare && !landing && (
+        <View style={styles.shareBar}>
+          <Text style={styles.shareBarText}>Share your plan</Text>
+          <ShareButtons
+            compact
+            onShare={(via) =>
+              shareEvent(planToShare, via, "celebration", shareBar.referrer)
+            }
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Hide sharing"
+            hitSlop={10}
+            onPress={() => setShareBar(null)}
+            style={styles.shareBarClose}
+          >
+            <Text style={styles.shareBarCloseText}>×</Text>
+          </Pressable>
+        </View>
+      )}
       {notice ? (
         <View
           style={styles.toast}
@@ -1710,6 +1727,16 @@ export default function ExploreScreen({
           }}
         />
       )}
+      {/* A plan posted elsewhere lands the same way, once there is a city to land in. */}
+      {arriving && cityFeed && mapSize.width > 0 && (
+        <Land
+          onReady={() => {
+            setArriving(null);
+            setShareBar(arriving);
+            landOn(arriving.event);
+          }}
+        />
+      )}
       {celebrating && (
         <Celebration
           apiURL={apiURL}
@@ -1725,6 +1752,13 @@ export default function ExploreScreen({
       )}
     </View>
   );
+}
+
+// Runs onReady once, as soon as it is on screen.
+function Land({ onReady }: { onReady: () => void }) {
+  const ready = useRef(onReady);
+  useEffect(() => ready.current(), []);
+  return null;
 }
 
 type OutlineFade = { index: number; opacity: number }[];

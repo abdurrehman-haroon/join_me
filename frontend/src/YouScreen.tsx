@@ -4,8 +4,8 @@ import { explore as theme } from "./ExploreCards";
 import ProfileScreen from "./ProfileScreen";
 import YourEvents from "./YourEvents";
 
-// The You tab holds what used to be two tabs, so the ＋ can sit in the middle of
-// a three-slot bar: your events first, your profile and activity beside them.
+// The You tab holds what used to be two tabs, which keeps the bar
+// short: your events first, your profile and activity beside them.
 export default function YouScreen() {
   const [section, setSection] = useState<"events" | "profile">("events");
   return (

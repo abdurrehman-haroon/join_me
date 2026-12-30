@@ -6,7 +6,8 @@ export type ActivitySource =
   | "your_events"
   | "profile"
   | "explore"
-  | "celebration";
+  | "celebration"
+  | "happenings";
 export type ClientAction =
   | "session_started"
   | "chat_opened"
@@ -24,14 +25,16 @@ export type ClientAction =
   | "location_permission_answered"
   | "place_pinned"
   | "event_shared"
-  | "celebration_closed";
+  | "celebration_closed"
+  | "notification_opened"
+  | "notification_banner_dismissed";
 export type Activity = {
   id: string;
   action: ClientAction;
   session_id: string;
   interaction_id: string | null;
   interaction_step: number | null;
-  trackable_type: "event" | "place" | "area" | null;
+  trackable_type: "event" | "place" | "area" | "happening" | null;
   trackable_id: string | null;
   source: ActivitySource | null;
   occurred_at: string;

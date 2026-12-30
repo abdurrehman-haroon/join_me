@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FlatList,
   Pressable,
@@ -199,6 +199,18 @@ export function PlaceCard({
   const eventWidth = Math.max(0, carouselWidth - 32);
   const eventStride = eventWidth + 10;
 
+  // A swipe leaves the carousel on the event it selects. Any other selection, such as
+  // landing on a plan just posted here, has to move the carousel there.
+  const shownIndex = useRef(selectedIndex);
+  useEffect(() => {
+    if (shownIndex.current === selectedIndex) return;
+    shownIndex.current = selectedIndex;
+    carousel.current?.scrollToOffset({
+      offset: selectedIndex * eventStride,
+      animated: false,
+    });
+  }, [selectedIndex, eventStride]);
+
   function showEvent(index: number) {
     const next = Math.max(0, Math.min(events.length - 1, index));
     scrolling.current = !reduceMotion;
@@ -266,9 +278,10 @@ export function PlaceCard({
               }}
               onMomentumScrollEnd={(event) => {
                 scrolling.current = false;
-                onSelectEvent(
-                  Math.round(event.nativeEvent.contentOffset.x / eventStride),
+                shownIndex.current = Math.round(
+                  event.nativeEvent.contentOffset.x / eventStride,
                 );
+                onSelectEvent(shownIndex.current);
               }}
               renderItem={({ item }) => (
                 <EventCard

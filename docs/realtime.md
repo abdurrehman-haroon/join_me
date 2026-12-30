@@ -22,6 +22,10 @@ Details payloads match GET /events/{id} except viewer fields are omitted; the cl
 
 Subscribe before loading state. Buffer details received during the initial request, choose the newest sequence, and preserve the scroll position. Reconnecting clients reload a consistent details snapshot. Chat recovers through GET /events/{id}/messages?after_sequence=N, draining pages while has_more. New contiguous socket messages merge by ID/sequence; duplicates are ignored and gaps trigger HTTP recovery. A larger chat sequence never replaces older messages. UUID retries and drafts remain intact. HTTP writes remain the source of validation and transaction rules.
 
+## Happenings
+
+Migration 000021 adds the target `user_happenings`, whose ID is the person's own user ID; anyone else is refused. Its frames carry an empty payload and only say "something changed": the app fetches `GET /me/happenings`, because rows are grouped into lines there and one new row can change an older line. It also fetches `GET /me/chats`: a chat message nudges everyone else in the plan the same way, without adding a happening. Its stream numbers are also each person's `happenings.sequence`. Before recording, a change locks the streams of everyone it can reach in user order, so plans that share people cannot deadlock.
+
 ## Delivery and recovery
 
 The outbox dispatcher uses short row-locked transactions with SKIP LOCKED. Publication is PostgreSQL LISTEN/NOTIFY carrying only the outbox UUID, atomically committed with published_at. Every API instance loads the durable payload and broadcasts locally. This supplies cross-instance fanout without a separate Redis service; PostgreSQL is the current broker boundary. A future broker can replace this transport without changing the feature protocol or frozen schema.

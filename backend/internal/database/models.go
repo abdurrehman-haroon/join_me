@@ -14,32 +14,34 @@ import (
 type ActivityAction string
 
 const (
-	ActivityActionSessionStarted             ActivityAction = "session_started"
-	ActivityActionSportFilterSelected        ActivityAction = "sport_filter_selected"
-	ActivityActionPlaceViewed                ActivityAction = "place_viewed"
-	ActivityActionEventViewed                ActivityAction = "event_viewed"
-	ActivityActionEmptyResultsViewed         ActivityAction = "empty_results_viewed"
-	ActivityActionEventCreationStarted       ActivityAction = "event_creation_started"
-	ActivityActionEventCreationSubmitted     ActivityAction = "event_creation_submitted"
-	ActivityActionEventCreated               ActivityAction = "event_created"
-	ActivityActionEventEdited                ActivityAction = "event_edited"
-	ActivityActionEventCancelled             ActivityAction = "event_cancelled"
-	ActivityActionJoinAttempted              ActivityAction = "join_attempted"
-	ActivityActionParticipationJoined        ActivityAction = "participation_joined"
-	ActivityActionJoinRejected               ActivityAction = "join_rejected"
-	ActivityActionParticipationLeft          ActivityAction = "participation_left"
-	ActivityActionChatOpened                 ActivityAction = "chat_opened"
-	ActivityActionMessageSent                ActivityAction = "message_sent"
-	ActivityActionInteractionPaused          ActivityAction = "interaction_paused"
-	ActivityActionInteractionResumed         ActivityAction = "interaction_resumed"
-	ActivityActionInteractionClosed          ActivityAction = "interaction_closed"
-	ActivityActionAreaViewed                 ActivityAction = "area_viewed"
-	ActivityActionPlaceSearchSelected        ActivityAction = "place_search_selected"
-	ActivityActionPlaceSearchAbandoned       ActivityAction = "place_search_abandoned"
-	ActivityActionLocationPermissionAnswered ActivityAction = "location_permission_answered"
-	ActivityActionPlacePinned                ActivityAction = "place_pinned"
-	ActivityActionEventShared                ActivityAction = "event_shared"
-	ActivityActionCelebrationClosed          ActivityAction = "celebration_closed"
+	ActivityActionSessionStarted              ActivityAction = "session_started"
+	ActivityActionSportFilterSelected         ActivityAction = "sport_filter_selected"
+	ActivityActionPlaceViewed                 ActivityAction = "place_viewed"
+	ActivityActionEventViewed                 ActivityAction = "event_viewed"
+	ActivityActionEmptyResultsViewed          ActivityAction = "empty_results_viewed"
+	ActivityActionEventCreationStarted        ActivityAction = "event_creation_started"
+	ActivityActionEventCreationSubmitted      ActivityAction = "event_creation_submitted"
+	ActivityActionEventCreated                ActivityAction = "event_created"
+	ActivityActionEventEdited                 ActivityAction = "event_edited"
+	ActivityActionEventCancelled              ActivityAction = "event_cancelled"
+	ActivityActionJoinAttempted               ActivityAction = "join_attempted"
+	ActivityActionParticipationJoined         ActivityAction = "participation_joined"
+	ActivityActionJoinRejected                ActivityAction = "join_rejected"
+	ActivityActionParticipationLeft           ActivityAction = "participation_left"
+	ActivityActionChatOpened                  ActivityAction = "chat_opened"
+	ActivityActionMessageSent                 ActivityAction = "message_sent"
+	ActivityActionInteractionPaused           ActivityAction = "interaction_paused"
+	ActivityActionInteractionResumed          ActivityAction = "interaction_resumed"
+	ActivityActionInteractionClosed           ActivityAction = "interaction_closed"
+	ActivityActionAreaViewed                  ActivityAction = "area_viewed"
+	ActivityActionPlaceSearchSelected         ActivityAction = "place_search_selected"
+	ActivityActionPlaceSearchAbandoned        ActivityAction = "place_search_abandoned"
+	ActivityActionLocationPermissionAnswered  ActivityAction = "location_permission_answered"
+	ActivityActionPlacePinned                 ActivityAction = "place_pinned"
+	ActivityActionEventShared                 ActivityAction = "event_shared"
+	ActivityActionCelebrationClosed           ActivityAction = "celebration_closed"
+	ActivityActionNotificationOpened          ActivityAction = "notification_opened"
+	ActivityActionNotificationBannerDismissed ActivityAction = "notification_banner_dismissed"
 )
 
 func (e *ActivityAction) Scan(src interface{}) error {
@@ -89,6 +91,7 @@ const (
 	ActivitySourceProfile      ActivitySource = "profile"
 	ActivitySourceExplore      ActivitySource = "explore"
 	ActivitySourceCelebration  ActivitySource = "celebration"
+	ActivitySourceHappenings   ActivitySource = "happenings"
 )
 
 func (e *ActivitySource) Scan(src interface{}) error {
@@ -129,9 +132,10 @@ func (ns NullActivitySource) Value() (driver.Value, error) {
 type ActivityTrackableType string
 
 const (
-	ActivityTrackableTypeEvent ActivityTrackableType = "event"
-	ActivityTrackableTypePlace ActivityTrackableType = "place"
-	ActivityTrackableTypeArea  ActivityTrackableType = "area"
+	ActivityTrackableTypeEvent     ActivityTrackableType = "event"
+	ActivityTrackableTypePlace     ActivityTrackableType = "place"
+	ActivityTrackableTypeArea      ActivityTrackableType = "area"
+	ActivityTrackableTypeHappening ActivityTrackableType = "happening"
 )
 
 func (e *ActivityTrackableType) Scan(src interface{}) error {
@@ -251,6 +255,96 @@ func (ns NullEventGoalPeriod) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	return string(ns.EventGoalPeriod), nil
+}
+
+type HappeningKind string
+
+const (
+	HappeningKindJoined     HappeningKind = "joined"
+	HappeningKindLeft       HappeningKind = "left"
+	HappeningKindFull       HappeningKind = "full"
+	HappeningKindNobodyIn   HappeningKind = "nobody_in"
+	HappeningKindStartsSoon HappeningKind = "starts_soon"
+	HappeningKindChanged    HappeningKind = "changed"
+	HappeningKindCancelled  HappeningKind = "cancelled"
+	HappeningKindDoItAgain  HappeningKind = "do_it_again"
+	HappeningKindRepeated   HappeningKind = "repeated"
+)
+
+func (e *HappeningKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = HappeningKind(s)
+	case string:
+		*e = HappeningKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for HappeningKind: %T", src)
+	}
+	return nil
+}
+
+type NullHappeningKind struct {
+	HappeningKind HappeningKind
+	Valid         bool // Valid is true if HappeningKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullHappeningKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.HappeningKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.HappeningKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullHappeningKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.HappeningKind), nil
+}
+
+type HappeningSubjectType string
+
+const (
+	HappeningSubjectTypeEvent HappeningSubjectType = "event"
+)
+
+func (e *HappeningSubjectType) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = HappeningSubjectType(s)
+	case string:
+		*e = HappeningSubjectType(s)
+	default:
+		return fmt.Errorf("unsupported scan type for HappeningSubjectType: %T", src)
+	}
+	return nil
+}
+
+type NullHappeningSubjectType struct {
+	HappeningSubjectType HappeningSubjectType
+	Valid                bool // Valid is true if HappeningSubjectType is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullHappeningSubjectType) Scan(value interface{}) error {
+	if value == nil {
+		ns.HappeningSubjectType, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.HappeningSubjectType.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullHappeningSubjectType) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.HappeningSubjectType), nil
 }
 
 type PlaceReviewStatus string
@@ -436,8 +530,9 @@ func (ns NullPlaceType) Value() (driver.Value, error) {
 type RealtimeTargetType string
 
 const (
-	RealtimeTargetTypeEventDetails  RealtimeTargetType = "event_details"
-	RealtimeTargetTypeEventMessages RealtimeTargetType = "event_messages"
+	RealtimeTargetTypeEventDetails   RealtimeTargetType = "event_details"
+	RealtimeTargetTypeEventMessages  RealtimeTargetType = "event_messages"
+	RealtimeTargetTypeUserHappenings RealtimeTargetType = "user_happenings"
 )
 
 func (e *RealtimeTargetType) Scan(src interface{}) error {
@@ -473,6 +568,94 @@ func (ns NullRealtimeTargetType) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	return string(ns.RealtimeTargetType), nil
+}
+
+type ReminderKind string
+
+const (
+	ReminderKindEventStarting ReminderKind = "event_starting"
+	ReminderKindEventEnded    ReminderKind = "event_ended"
+)
+
+func (e *ReminderKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ReminderKind(s)
+	case string:
+		*e = ReminderKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ReminderKind: %T", src)
+	}
+	return nil
+}
+
+type NullReminderKind struct {
+	ReminderKind ReminderKind
+	Valid        bool // Valid is true if ReminderKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullReminderKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.ReminderKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ReminderKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullReminderKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ReminderKind), nil
+}
+
+type SharingTip string
+
+const (
+	SharingTipWhatsapp     SharingTip = "whatsapp"
+	SharingTipFamily       SharingTip = "family"
+	SharingTipBringOneMore SharingTip = "bring_one_more"
+	SharingTipGroupChat    SharingTip = "group_chat"
+	SharingTipClearerTitle SharingTip = "clearer_title"
+	SharingTipLastCall     SharingTip = "last_call"
+)
+
+func (e *SharingTip) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = SharingTip(s)
+	case string:
+		*e = SharingTip(s)
+	default:
+		return fmt.Errorf("unsupported scan type for SharingTip: %T", src)
+	}
+	return nil
+}
+
+type NullSharingTip struct {
+	SharingTip SharingTip
+	Valid      bool // Valid is true if SharingTip is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullSharingTip) Scan(value interface{}) error {
+	if value == nil {
+		ns.SharingTip, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.SharingTip.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullSharingTip) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.SharingTip), nil
 }
 
 type SpotType string
@@ -591,24 +774,44 @@ type Area struct {
 }
 
 type Event struct {
-	ID        pgtype.UUID
-	HostID    pgtype.UUID
-	Type      string
-	StartsAt  pgtype.Timestamptz
-	Capacity  int32
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
-	Title     string
-	PlaceID   pgtype.UUID
-	StatusID  pgtype.UUID
-	SpotID    pgtype.UUID
+	ID           pgtype.UUID
+	HostID       pgtype.UUID
+	Type         string
+	StartsAt     pgtype.Timestamptz
+	Capacity     int32
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+	Title        string
+	PlaceID      pgtype.UUID
+	StatusID     pgtype.UUID
+	SpotID       pgtype.UUID
+	EndsAt       pgtype.Timestamptz
+	RepeatedFrom pgtype.UUID
 }
 
 type EventParticipant struct {
-	EventID   pgtype.UUID
-	UserID    pgtype.UUID
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	EventID          pgtype.UUID
+	UserID           pgtype.UUID
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	LastReadSequence int64
+}
+
+type Happening struct {
+	ID             pgtype.UUID
+	UserID         pgtype.UUID
+	SubjectType    HappeningSubjectType
+	SubjectID      pgtype.UUID
+	Kind           HappeningKind
+	ActorID        pgtype.UUID
+	Sequence       int64
+	ReminderID     pgtype.UUID
+	StartsAtBefore pgtype.Timestamptz
+	StartsAtAfter  pgtype.Timestamptz
+	ReadAt         pgtype.Timestamptz
+	IsActive       bool
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
 }
 
 type Message struct {
@@ -676,6 +879,19 @@ type RealtimeStream struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+type Reminder struct {
+	ID            pgtype.UUID
+	SubjectType   HappeningSubjectType
+	SubjectID     pgtype.UUID
+	Kind          ReminderKind
+	MinutesBefore pgtype.Int4
+	Tip           NullSharingTip
+	DueAt         pgtype.Timestamptz
+	SentAt        pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type Status struct {
 	ID             pgtype.UUID
 	StatusableType StatusableType
@@ -686,10 +902,11 @@ type Status struct {
 }
 
 type User struct {
-	ID              pgtype.UUID
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	DisplayName     string
-	EventGoalTarget pgtype.Int4
-	EventGoalPeriod NullEventGoalPeriod
+	ID                     pgtype.UUID
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	DisplayName            string
+	EventGoalTarget        pgtype.Int4
+	EventGoalPeriod        NullEventGoalPeriod
+	HappeningsSeenSequence int64
 }

@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { useActivities } from "./ActivitiesProvider";
 import { explore as theme, formatStart } from "./ExploreCards";
+import { useHoldBanners } from "./HappeningsProvider";
 import { ShareButtons, useShareEvent, type ShareableEvent } from "./share";
 
 // What the celebration shows, and what landing on the map needs.
@@ -48,6 +49,7 @@ export default function Celebration({
   referrerInteractionID: string;
   onClose: (how: CelebrationClose, event: CreatedEvent | null) => void;
 }) {
+  useHoldBanners("all");
   const { queue, sessionID } = useActivities();
   const shareEvent = useShareEvent();
   const [event, setEvent] = useState<CreatedEvent | null>(null);

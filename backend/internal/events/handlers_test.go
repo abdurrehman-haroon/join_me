@@ -19,13 +19,17 @@ import (
 
 func TestInvalidEventCreation(t *testing.T) {
 	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
-	valid := fmt.Sprintf(`{"place_id":"00000000-0000-4000-8000-000000000100","title":"Football","type":"football","starts_at":%q,"capacity":10}`, future)
+	futureEnd := time.Now().Add(3 * time.Hour).UTC().Format(time.RFC3339)
+	valid := fmt.Sprintf(`{"place_id":"00000000-0000-4000-8000-000000000100","title":"Football","type":"football","starts_at":%q,"ends_at":%q,"capacity":10}`, future, futureEnd)
 	for _, body := range []string{
 		`{`, `null`, valid + `{}`, strings.Replace(valid, `"Football"`, `"  "`, 1),
 		strings.Replace(valid, `"Football"`, `"`+strings.Repeat("a", 201)+`"`, 1),
 		strings.Replace(valid, `"football"`, `"  "`, 1),
 		strings.Replace(valid, `"football"`, `"`+strings.Repeat("a", 51)+`"`, 1),
 		strings.Replace(valid, future, "2000-01-01T00:00:00Z", 1),
+		strings.Replace(valid, futureEnd, future, 1),
+		strings.Replace(valid, futureEnd, time.Now().Add(26*time.Hour).UTC().Format(time.RFC3339), 1),
+		strings.Replace(valid, `"ends_at":"`+futureEnd+`",`, "", 1),
 		strings.Replace(valid, future, "2026-02-30T12:00:00Z", 1),
 		strings.Replace(valid, future, "2030-01-01T12:00:00", 1),
 		strings.Replace(valid, `"capacity":10`, `"capacity":0`, 1),
@@ -110,7 +114,7 @@ func TestEventBrowsing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		created, err := queries.CreateEvent(ctx, database.CreateEventParams{HostID: host, PlaceID: place, StatusID: status, Title: "Before editing", Type: "football", StartsAt: pgtype.Timestamptz{Time: time.Now().Add(3 * time.Hour), Valid: true}, Capacity: 3})
+		created, err := queries.CreateEvent(ctx, database.CreateEventParams{HostID: host, PlaceID: place, StatusID: status, Title: "Before editing", Type: "football", StartsAt: pgtype.Timestamptz{Time: time.Now().Add(3 * time.Hour), Valid: true}, EndsAt: pgtype.Timestamptz{Time: time.Now().Add(6 * time.Hour), Valid: true}, Capacity: 3})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +136,8 @@ func TestEventBrowsing(t *testing.T) {
 			return response
 		}
 		future := time.Now().Add(4 * time.Hour).UTC().Format(time.RFC3339)
-		body := fmt.Sprintf(`{"title":" Updated title ","starts_at":%q,"capacity":2}`, future)
+		futureEnd := time.Now().Add(7 * time.Hour).UTC().Format(time.RFC3339)
+		body := fmt.Sprintf(`{"title":" Updated title ","starts_at":%q,"ends_at":%q,"capacity":2}`, future, futureEnd)
 		if response := call(attendee, "PATCH", body); response.Code != 403 {
 			t.Fatalf("non-host: %d %s", response.Code, response.Body.String())
 		}
@@ -148,7 +153,7 @@ func TestEventBrowsing(t *testing.T) {
 		if title != "Updated title" || capacity != 2 || starts.UTC().Format(time.RFC3339) != future || !createdAt.Equal(created.CreatedAt.Time) || !updatedAt.After(created.UpdatedAt.Time) {
 			t.Fatal("edited fields or timestamps incorrect")
 		}
-		for _, invalid := range []string{`null`, `{}`, body + `{}`, strings.Replace(body, `"capacity":2`, `"capacity":0`, 1), strings.Replace(body, `"capacity":2`, `"capacity":2,"type":"cricket"`, 1), strings.Replace(body, future, "2000-01-01T00:00:00Z", 1)} {
+		for _, invalid := range []string{`null`, `{}`, body + `{}`, strings.Replace(body, `"capacity":2`, `"capacity":0`, 1), strings.Replace(body, `"capacity":2`, `"capacity":2,"type":"cricket"`, 1), strings.Replace(body, future, "2000-01-01T00:00:00Z", 1), strings.Replace(body, futureEnd, future, 1)} {
 			if response := call(host, "PATCH", invalid); response.Code != 400 {
 				t.Fatalf("invalid edit: %d", response.Code)
 			}
@@ -165,11 +170,11 @@ func TestEventBrowsing(t *testing.T) {
 		if err := pool.QueryRow(ctx, "SELECT capacity,(SELECT count(*) FROM event_participants WHERE event_id=events.id) FROM events WHERE id=$1", created.ID).Scan(&capacity, &count); err != nil || count > int64(capacity) {
 			t.Fatalf("overbooking: %d/%d %v", count, capacity, err)
 		}
-		pool.Exec(ctx, "UPDATE events SET starts_at=now()-interval '1 hour' WHERE id=$1", created.ID)
+		pool.Exec(ctx, "UPDATE events SET starts_at=now()-interval '1 hour', ends_at=now()+interval '1 hour' WHERE id=$1", created.ID)
 		if response := call(host, "PATCH", body); response.Code != 409 {
 			t.Fatalf("elapsed edit: %d", response.Code)
 		}
-		pool.Exec(ctx, "UPDATE events SET starts_at=now()+interval '1 hour', status_id=(SELECT id FROM status WHERE slug='cancelled') WHERE id=$1", created.ID)
+		pool.Exec(ctx, "UPDATE events SET starts_at=now()+interval '1 hour', ends_at=now()+interval '3 hours', status_id=(SELECT id FROM status WHERE slug='cancelled') WHERE id=$1", created.ID)
 		if response := call(host, "PATCH", body); response.Code != 409 {
 			t.Fatalf("cancelled edit: %d", response.Code)
 		}
@@ -224,7 +229,7 @@ func TestEventBrowsing(t *testing.T) {
 		}
 		created, err := database.New(pool).CreateEvent(ctx, database.CreateEventParams{
 			HostID: hostID, PlaceID: placeID, StatusID: statusID, Title: "Last spot", Type: "football",
-			StartsAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}, Capacity: 2,
+			StartsAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}, EndsAt: pgtype.Timestamptz{Time: time.Now().Add(6 * time.Hour), Valid: true}, Capacity: 2,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -298,7 +303,7 @@ func TestEventBrowsing(t *testing.T) {
 		if err != nil || json.Unmarshal(detail, &payload) != nil || payload.Viewer.ID != loser.String() || !payload.Viewer.Joined || payload.Viewer.Host {
 			t.Fatalf("viewer participation: %s (%v)", detail, err)
 		}
-		if _, err = pool.Exec(ctx, `UPDATE events SET starts_at=statement_timestamp()-interval '1 minute' WHERE id='30000000-0000-4000-8000-000000000001'`); err != nil {
+		if _, err = pool.Exec(ctx, `UPDATE events SET starts_at=statement_timestamp()-interval '1 minute', ends_at=statement_timestamp()+interval '1 hour' WHERE id='30000000-0000-4000-8000-000000000001'`); err != nil {
 			t.Fatal(err)
 		}
 		for _, eventID := range []string{
@@ -343,15 +348,15 @@ func TestEventBrowsing(t *testing.T) {
 		placeID.Scan("00000000-0000-4000-8000-000000000100")
 		statusID.Scan("10000000-0000-4000-8000-000000000001")
 		queries := database.New(pool)
-		created, err := queries.CreateEvent(ctx, database.CreateEventParams{HostID: hostID, PlaceID: placeID, StatusID: statusID, Title: "Cancellation test", Type: "football", StartsAt: pgtype.Timestamptz{Time: time.Now().Add(2 * time.Hour), Valid: true}, Capacity: 3})
+		created, err := queries.CreateEvent(ctx, database.CreateEventParams{HostID: hostID, PlaceID: placeID, StatusID: statusID, Title: "Cancellation test", Type: "football", StartsAt: pgtype.Timestamptz{Time: time.Now().Add(2 * time.Hour), Valid: true}, EndsAt: pgtype.Timestamptz{Time: time.Now().Add(6 * time.Hour), Valid: true}, Capacity: 3})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err = queries.JoinEvent(ctx, database.JoinEventParams{EventID: created.ID, UserID: attendeeID}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = pool.Exec(ctx, `INSERT INTO events(host_id,place_id,status_id,title,type,starts_at,capacity)
-			SELECT $1,$2,$3,'Pagination '||number,'football',statement_timestamp()+interval '1 hour',10
+		if _, err = pool.Exec(ctx, `INSERT INTO events(host_id,place_id,status_id,title,type,starts_at,ends_at,capacity)
+			SELECT $1,$2,$3,'Pagination '||number,'football',statement_timestamp()+interval '1 hour',statement_timestamp()+interval '3 hours',10
 			FROM generate_series(1,100) AS number`, hostID, placeID, statusID); err != nil {
 			t.Fatal(err)
 		}
@@ -418,6 +423,19 @@ func TestEventBrowsing(t *testing.T) {
 		if !contains(load(hostID, "past", 0), "30000000-0000-4000-8000-000000000004") {
 			t.Fatal("completed participation missing")
 		}
+		// A running plan is still upcoming; it moves to Past when it ends.
+		for _, check := range []struct {
+			starts, ends string
+			running      bool
+		}{{"-1 hour", "1 hour", true}, {"-2 hours", "-1 minute", false}, {"30 minutes", "2 hours", true}} {
+			if _, err := pool.Exec(ctx, "UPDATE events SET starts_at=now()+$2::text::interval, ends_at=now()+$3::text::interval WHERE id=$1", created.ID, check.starts, check.ends); err != nil {
+				t.Fatal(err)
+			}
+			id := created.ID.String()
+			if contains(load(hostID, "upcoming", 0), id) != check.running || contains(load(hostID, "past", 0), id) == check.running {
+				t.Fatalf("wrong section for a plan from %s to %s", check.starts, check.ends)
+			}
+		}
 		path := "/events/" + created.ID.String() + "/cancellation"
 		if response := call(attendeeID, "PUT", path); response.Code != 403 {
 			t.Fatalf("non-host cancellation %d", response.Code)
@@ -475,7 +493,7 @@ func TestEventBrowsing(t *testing.T) {
 			t.Fatal(err)
 		}
 		creator := Handler{Queries: database.New(pool), Pool: pool, DemoUserID: demoID}
-		body := fmt.Sprintf(`{"place_id":"00000000-0000-4000-8000-000000000100","title":"  Test creation  ","type":"cricket","starts_at":%q,"capacity":1}`, time.Now().Add(2*time.Hour).Format(time.RFC3339))
+		body := fmt.Sprintf(`{"place_id":"00000000-0000-4000-8000-000000000100","title":"  Test creation  ","type":"cricket","starts_at":%q,"ends_at":%q,"capacity":1}`, time.Now().Add(2*time.Hour).Format(time.RFC3339), time.Now().Add(4*time.Hour).Format(time.RFC3339))
 		response := httptest.NewRecorder()
 		creator.CreateEvent(response, httptest.NewRequest("POST", "/events", strings.NewReader(body)))
 		var created struct{ ID string }

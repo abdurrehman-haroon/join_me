@@ -12,7 +12,7 @@ import (
 )
 
 const getUser = `-- name: GetUser :one
-SELECT id, created_at, updated_at, display_name, event_goal_target, event_goal_period FROM users WHERE id = $1
+SELECT id, created_at, updated_at, display_name, event_goal_target, event_goal_period, happenings_seen_sequence FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -25,6 +25,7 @@ func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
 		&i.DisplayName,
 		&i.EventGoalTarget,
 		&i.EventGoalPeriod,
+		&i.HappeningsSeenSequence,
 	)
 	return i, err
 }
@@ -56,7 +57,7 @@ func (q *Queries) UpdateUserEventGoal(ctx context.Context, arg UpdateUserEventGo
 
 const updateUserName = `-- name: UpdateUserName :one
 UPDATE users SET display_name = $2 WHERE id = $1
-RETURNING id, created_at, updated_at, display_name, event_goal_target, event_goal_period
+RETURNING id, created_at, updated_at, display_name, event_goal_target, event_goal_period, happenings_seen_sequence
 `
 
 type UpdateUserNameParams struct {
@@ -74,6 +75,7 @@ func (q *Queries) UpdateUserName(ctx context.Context, arg UpdateUserNameParams) 
 		&i.DisplayName,
 		&i.EventGoalTarget,
 		&i.EventGoalPeriod,
+		&i.HappeningsSeenSequence,
 	)
 	return i, err
 }

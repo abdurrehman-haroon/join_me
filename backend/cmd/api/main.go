@@ -23,6 +23,7 @@ import (
 	"joinme/backend/internal/database"
 	"joinme/backend/internal/events"
 	"joinme/backend/internal/geography"
+	"joinme/backend/internal/happenings"
 	"joinme/backend/internal/osmplaces"
 	"joinme/backend/internal/users"
 	"joinme/backend/migrations"
@@ -64,7 +65,7 @@ func main() {
 
 	// Background jobs (River, kept in Postgres). Its tables are always created;
 	// the schedule only runs with JOBS_ENABLED=true, which deployment turns on.
-	// Until then run a job by hand, for example `make osm-places`.
+	// Until then run a job by hand: `make osm-places` or `make reminders`.
 	riverMigrator, err := rivermigrate.New(riverpgxv5.New(pool), nil)
 	if err != nil {
 		log.Fatalf("set up job migrations: %v", err)
@@ -75,16 +76,30 @@ func main() {
 	if os.Getenv("JOBS_ENABLED") == "true" {
 		workers := river.NewWorkers()
 		river.AddWorker(workers, &osmplaces.SyncWorker{Pool: pool})
+		river.AddWorker(workers, &events.SendRemindersWorker{Pool: pool})
+		river.AddWorker(workers, &events.HideOldWorker{Pool: pool})
 		// Every Tuesday at 3am Lahore time.
 		weekly, err := cron.ParseStandard("CRON_TZ=Asia/Karachi 0 3 * * 2")
 		if err != nil {
 			log.Fatalf("parse OSM places schedule: %v", err)
 		}
+		halfHourly, err := cron.ParseStandard("CRON_TZ=Asia/Karachi 0,30 * * * *")
+		if err != nil {
+			log.Fatalf("parse reminders schedule: %v", err)
+		}
+		// Every day at 4am Lahore time.
+		daily, err := cron.ParseStandard("CRON_TZ=Asia/Karachi 0 4 * * *")
+		if err != nil {
+			log.Fatalf("parse old happenings schedule: %v", err)
+		}
 		jobs, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 			Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}},
 			Workers: workers,
-			PeriodicJobs: []*river.PeriodicJob{river.NewPeriodicJob(weekly,
-				func() (river.JobArgs, *river.InsertOpts) { return osmplaces.SyncArgs{}, nil }, nil)},
+			PeriodicJobs: []*river.PeriodicJob{
+				river.NewPeriodicJob(weekly, func() (river.JobArgs, *river.InsertOpts) { return osmplaces.SyncArgs{}, nil }, nil),
+				river.NewPeriodicJob(halfHourly, func() (river.JobArgs, *river.InsertOpts) { return events.SendRemindersArgs{}, nil }, nil),
+				river.NewPeriodicJob(daily, func() (river.JobArgs, *river.InsertOpts) { return events.HideOldArgs{}, nil }, nil),
+			},
 		})
 		if err != nil {
 			log.Fatalf("set up jobs: %v", err)
@@ -93,7 +108,7 @@ func main() {
 			log.Fatalf("start jobs: %v", err)
 		}
 		defer jobs.Stop(context.Background())
-		log.Print("Background jobs running: OSM places every Tuesday at 3am")
+		log.Print("Background jobs running: OSM places every Tuesday at 3am, reminders every half hour, old happenings daily at 4am")
 	}
 	live := realtime.NewServer(pool)
 	live.Authorize = eventHandler.RealtimeAccess
@@ -113,6 +128,7 @@ func main() {
 	go func() { defer close(liveDone); live.Run(runtimeContext) }()
 	userHandler := users.Handler{Queries: database.New(pool), DemoUserID: demoUserID}
 	activityHandler := activities.Handler{Queries: database.New(pool), DemoUserID: demoUserID}
+	happeningHandler := happenings.Handler{Queries: database.New(pool), DemoUserID: demoUserID}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /activities", activityHandler.Ingest)
 	mux.HandleFunc("GET /ws", live.WebSocket)
@@ -132,6 +148,11 @@ func main() {
 	mux.HandleFunc("GET /cities/{city}/places/search", geographyHandler.SearchPlaces)
 	mux.HandleFunc("GET /cities/{city}/places/nearby", geographyHandler.PlacesNear)
 	mux.HandleFunc("GET /me/events", eventHandler.ListUserEvents)
+	mux.HandleFunc("GET /me/happenings", happeningHandler.List)
+	mux.HandleFunc("GET /me/chats", happeningHandler.Chats)
+	mux.HandleFunc("PUT /events/{id}/chat-read", happeningHandler.ChatRead)
+	mux.HandleFunc("PUT /me/happenings/seen", happeningHandler.Seen)
+	mux.HandleFunc("PUT /me/happenings/read", happeningHandler.Read)
 	mux.HandleFunc("PUT /events/{id}/cancellation", eventHandler.CancelEvent)
 	mux.HandleFunc("POST /events", eventHandler.CreateEvent)
 	mux.HandleFunc("GET /events/{id}", eventHandler.GetEvent)

@@ -1,6 +1,59 @@
 # Handoff
 
-Updated: 2026-11-20
+Updated: 2026-12-30
+
+## Points 1 to 7 checked in the iOS simulator (2026-12-30)
+
+- Every create-event, Happenings and Do it again flow was run on an iPhone 18 Pro simulator (development build) against a throwaway database with three users. Still to check on real phones: Android with these fixes, WhatsApp with the app installed, and the release build.
+- Fixed on the way:
+  - `SheetKeyboardView` keeps sheets above the iOS keyboard (the chat box was half covered); the place picker's results also move above it.
+  - `SwitchRow` makes the whole row the switch. Quick taps on "private place" were missed, which saved a home as public.
+  - Explore: the Share bar shows only while the new plan is still listed and shares its current details; a plan posted at the place already on screen is now the one shown; a plan over a week away always says so.
+  - Picker: the list returns to the top for new places, the search spinner no longer sticks, the search bar clears the camera cutout.
+  - The banner can be swiped away inside a sheet; the "isn't available anymore" card's OK is reachable by screen readers.
+- `frontend/ios` is generated and ignored by git. An iOS release build needs a fresh `expo prebuild` for the location text and the `joinme://` links.
+
+## Do it again, slices 2 and 3 of 3: the button and the two happenings (2026-12-30)
+
+- `POST /events` takes `repeat_of` and `tell_people`. `checkRepeat` locks the old plan and requires that you were in it and that it is over or cancelled. It settles the old plan's `do_it_again` and, when asked to, sends `repeated` to everyone else who was in it.
+- `event_ended` reminders are scheduled with every plan (`repeatQuestionAt`, 11am Lahore), moved by a new end and deleted on cancel. `SendDueReminders` handles both kinds. Plans made before this have none, so their hosts are not asked; the button still works.
+- Place rule, now for every new plan: a private or rejected place can only be used by the person who made it (403, `CanUsePlace`). Event details return `viewer.can_use_place`; realtime updates do not carry it.
+- App: `RepeatPlan` loads the old plan, opens `EventForm` filled in, celebrates, then `useShowOnMap` closes what is open and lands on the plan in Explore. It opens from Past, a plan's page and the `do_it_again` line or banner.
+
+## Do it again, slice 1 of 3: end times (2026-12-30)
+
+- Contract in [plan.md](plan.md). Migration 000022 holds the schema for all three slices: `events.ends_at` (existing plans got start + 2 hours) and `repeated_from`, `reminder_kind` `event_ended`, `happening_kind` `do_it_again` and `repeated`.
+- `POST` and `PATCH /events` require `ends_at`: after the start, at most 24 hours later. `/me/events` keeps a running plan in Upcoming. `event_edited` changes include `ends_at`.
+- The form has "How long?" (`src/planTimes.ts`, `pnpm run test:plan-times`); moving the start keeps the length. Event details and Your events show the end and "Happening now". Explore, chats and shared messages still show the start only.
+
+## Happenings, slice 4 of 4: reminders (2026-12-30)
+
+- Creating a plan, or changing its start, writes its `reminders` (`internal/events/reminders.go`): halve the time left while over an hour, then one at 1 hour, each rounded back to :00 or :30. Two on one tick keep the later; one landing before now moves to the next tick; under an hour ahead there are none. Cancelling deletes the unsent ones. Existing plans have none until their time changes.
+- River runs `send_reminders` every half hour and `hide_old_happenings` daily at 4am Lahore, only with `JOBS_ENABLED=true`. Locally run `make reminders` to send what is due now. After downtime only the newest missed reminder per plan is sent, and nothing for plans that have started. A failed run is not retried; the next one picks up what is due.
+- What is sent is decided at send time: nobody but the host in means `nobody_in` to the host with the reminder's tip, otherwise `starts_soon` to everyone in the plan. Each replaces the one before it. Someone joining hides `nobody_in`; a new start time hides both.
+- The app words the time left itself, so an open line stays true. A `nobody_in` line opens in place with share buttons (`event_shared`, source `happenings`). Tip wording is in `src/happenings.ts`.
+- Point 6 is complete in code. The screens still need designing.
+
+## Happenings, slice 3 of 4: Chats (2026-12-30)
+
+- Happenings has an Updates | Chats switch and opens on the list that has news (Updates when both do). `GET /me/chats` lists every plan you are in until 7 days after it starts. The red count is unseen updates plus chats with unread messages.
+- `event_participants.last_read_sequence` is the read marker: set to the newest message on joining, moved by sending, and by `PUT /events/{id}/chat-read` while the chat is on screen.
+- A message is not a happening. Sending one nudges everyone else's `user_happenings` stream without adding a row, so those numbers have gaps. The app then fetches both lists and shows one banner, for whichever is newer.
+- A chat opened from the list or a banner is `EventChat` on its own, without Event details behind it. `HappeningOverlay` (in `EventDetails.tsx`) is the banner plus whatever it opens; the app, Event details and the chat each draw one. A covered plan or chat pauses its tracking, and a covered chat stops marking messages read.
+
+## Happenings, slice 2 of 4: tab, red count and banner (2026-12-29)
+
+- The bar is Explore · ＋ · Happenings · You. `HappeningsProvider` holds the newest page for the whole app: it subscribes to the person's own live target and fetches `GET /me/happenings` on every nudge and reconnection. The red count, `HappeningBanner` and `HappeningsScreen` all read from it.
+- The banner shows 6 seconds for the newest line that arrived while the app was connected; a push up sends it away. Catching up after being offline updates the count without a banner. No banner shows for a plan that is on screen, or while creating or editing a plan, on the celebration, or on Happenings itself. Modals cover the screen behind them, so Event details and its chat each draw the banner too.
+- Tapping a line marks it read and opens the plan; a line about several people opens in place to list them, with "See the plan". Event views opened this way have source `happenings` and point back to the tap.
+- Pure wording and banner rules are in `src/happenings.ts`, tested by `pnpm run test:happenings`.
+
+## Happenings, slice 1 of 4: backend (2026-12-29)
+
+- Point 6 of the create-event revamp (in-app notifications). Migration 000021 adds `reminders`, `happenings`, `event_participants.last_read_sequence` and `users.happenings_seen_sequence`. Numbers 19 and 20 belong to the `auth/sign-in` branch; the runner accepts the gap.
+- Joining tells the host (`joined`), and the join that fills a plan tells everyone else in it (`full`). Leaving an upcoming plan tells the host (`left`) and hides `full`. A new start time tells everyone but the host (`changed`). Cancelling tells everyone but the host and hides `full`, `changed` and the reminder kinds. Nobody is told about their own action. Rows are hidden with `is_active`, never deleted.
+- Written in the change's own transaction by `internal/events/happenings.go`; read through `internal/happenings` (`GET /me/happenings`, `PUT /me/happenings/seen`, `PUT /me/happenings/read`). Live target: see realtime.md.
+- Known, older: `seeds/lahore_districts.sql` ends with a DELETE that reads `area_scene_sources`, which a freshly created database does not have.
 
 ## OpenStreetMap places and background jobs (2026-11-22)
 

@@ -91,7 +91,7 @@ func testEventGoalProgress(t *testing.T, pool *pgxpool.Pool, actor pgtype.UUID) 
 
 	// March includes a DST change in New York. Local calendar boundaries must
 	// be converted individually rather than adding fixed 24-hour durations.
-	exec(`INSERT INTO events(id,host_id,place_id,status_id,title,type,starts_at,capacity)
+	exec(`INSERT INTO events(id,host_id,place_id,status_id,title,type,starts_at,ends_at,capacity)
         SELECT ('40000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
             CASE WHEN n=8 THEN $1::uuid ELSE '20000000-0000-4000-8000-000000000002'::uuid END,
             '00000000-0000-4000-8000-000000000100'::uuid,
@@ -104,7 +104,14 @@ func testEventGoalProgress(t *testing.T, pool *pgxpool.Pool, actor pgtype.UUID) 
                 WHEN 4 THEN '2026-03-16T04:00:00Z'::timestamptz
                 WHEN 5 THEN '2026-03-01T04:59:59Z'::timestamptz
                 WHEN 6 THEN '2026-04-01T04:00:00Z'::timestamptz
-                ELSE '2026-03-10T12:00:00Z'::timestamptz END,10
+                ELSE '2026-03-10T12:00:00Z'::timestamptz END,
+            CASE n WHEN 1 THEN '2026-03-09T03:59:59Z'::timestamptz
+                WHEN 2 THEN '2026-03-09T04:00:00Z'::timestamptz
+                WHEN 3 THEN '2026-03-16T03:59:59Z'::timestamptz
+                WHEN 4 THEN '2026-03-16T04:00:00Z'::timestamptz
+                WHEN 5 THEN '2026-03-01T04:59:59Z'::timestamptz
+                WHEN 6 THEN '2026-04-01T04:00:00Z'::timestamptz
+                ELSE '2026-03-10T12:00:00Z'::timestamptz END + interval '2 hours',10
         FROM generate_series(1,11) n`, actor)
 	exec(`INSERT INTO event_participants(event_id,user_id)
         SELECT id,$1 FROM events WHERE id::text LIKE '40000000-%' AND id<>'40000000-0000-4000-8000-000000000009'
@@ -155,7 +162,7 @@ func testEventGoalProgress(t *testing.T, pool *pgxpool.Pool, actor pgtype.UUID) 
 	assert(read(), "goal_progress", "2")
 	assert(read(), "eligible_joined", "8")
 	// Moving kickoff across a period boundary changes scheduled-date progress.
-	exec(`UPDATE events SET starts_at='2026-03-16T04:00:00Z' WHERE id='40000000-0000-4000-8000-000000000002'`)
+	exec(`UPDATE events SET starts_at='2026-03-16T04:00:00Z', ends_at='2026-03-16T06:00:00Z' WHERE id='40000000-0000-4000-8000-000000000002'`)
 	assert(read(), "goal_progress", "1")
 	save(`{"event_goal_target":8,"event_goal_period":"monthly"}`)
 	monthly := read()

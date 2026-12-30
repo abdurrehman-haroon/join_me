@@ -21,8 +21,9 @@ import (
 // Bad new places are refused before anything touches the database.
 func TestInvalidPinnedPlace(t *testing.T) {
 	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	futureEnd := time.Now().Add(3 * time.Hour).UTC().Format(time.RFC3339)
 	event := func(place string) string {
-		return fmt.Sprintf(`{%s,"title":"Chai","type":"meetup","starts_at":%q,"capacity":4}`, place, future)
+		return fmt.Sprintf(`{%s,"title":"Chai","type":"meetup","starts_at":%q,"ends_at":%q,"capacity":4}`, place, future, futureEnd)
 	}
 	pin := func(fields string) string { return event(`"new_place":{` + fields + `}`) }
 	for _, body := range []string{
@@ -91,8 +92,9 @@ func TestPinnedPlaces(t *testing.T) {
 	sara.Scan("20000000-0000-4000-8000-000000000002")
 	queries := database.New(pool)
 	future := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
+	futureEnd := time.Now().Add(26 * time.Hour).UTC().Format(time.RFC3339)
 	create := func(handler Handler, place string) *httptest.ResponseRecorder {
-		body := fmt.Sprintf(`{"new_place":%s,"title":"Chai and chat","type":"meetup","starts_at":%q,"capacity":4}`, place, future)
+		body := fmt.Sprintf(`{"new_place":%s,"title":"Chai and chat","type":"meetup","starts_at":%q,"ends_at":%q,"capacity":4}`, place, future, futureEnd)
 		response := httptest.NewRecorder()
 		handler.CreateEvent(response, httptest.NewRequest("POST", "/events", strings.NewReader(body)))
 		return response

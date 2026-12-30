@@ -49,7 +49,7 @@ paths:
   /ws:
     get:
       summary: Multiplex realtime subscriptions over WebSocket
-      description: Uses the server-owned demo identity. Supports subscribe/unsubscribe/ping commands and subscribed/update/resync/error/pong replies. One connection can subscribe to 32 targets. Target types are event_details and event_messages; target IDs are event UUIDs. Chat requires current membership, rechecked before sending each update. Details updates omit viewer fields. Sequence numbers are decimal strings. See docs/realtime.md for ordering, recovery, limits and proxy configuration.
+      description: Uses the server-owned demo identity. Supports subscribe/unsubscribe/ping commands and subscribed/update/resync/error/pong replies. One connection can subscribe to 32 targets. Target types are event_details and event_messages, whose target IDs are event UUIDs, and user_happenings, whose target ID must be your own user ID. A user_happenings update has an empty payload; fetch GET /me/happenings when one arrives. Chat requires current membership, rechecked before sending each update. Details updates omit viewer fields. Sequence numbers are decimal strings. See docs/realtime.md for ordering, recovery, limits and proxy configuration.
       responses:
         '101': { description: WebSocket connection established }
         '400': { description: Invalid WebSocket handshake }
@@ -58,12 +58,12 @@ paths:
   /realtime:
     get:
       summary: Long-poll fallback for environments blocking WebSockets
-      description: Without after, returns an initial snapshot immediately. Otherwise waits up to 20 seconds for a newer snapshot or a permission/status change. Details payloads are current event details; chat payloads contain up to 50 messages after the supplied sequence, has_more, can_send and viewer_id. When has_more is true, the frame sequence is the last message in that page. Reissue with the returned sequence. Authorization is checked on every snapshot. Responses are not cached.
+      description: Without after, returns an initial snapshot immediately. Otherwise waits up to 20 seconds for a newer snapshot or a permission/status change. Details payloads are current event details; chat payloads contain up to 50 messages after the supplied sequence, has_more, can_send and viewer_id; user_happenings payloads are empty. When has_more is true, the frame sequence is the last message in that page. Reissue with the returned sequence. Authorization is checked on every snapshot. Responses are not cached.
       parameters:
         - name: target_type
           in: query
           required: true
-          schema: { type: string, enum: [event_details, event_messages] }
+          schema: { type: string, enum: [event_details, event_messages, user_happenings] }
         - name: target_id
           in: query
           required: true
@@ -281,7 +281,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [title, type, starts_at, capacity]
+              required: [title, type, starts_at, ends_at, capacity]
               description: Exactly one of place_id and new_place. spot_id only with place_id.
               properties:
                 place_id: { type: string, format: uuid }
@@ -300,9 +300,13 @@ paths:
                 title: { type: string, minLength: 1, maxLength: 200, description: Trimmed; whitespace-only titles are rejected. }
                 type: { type: string, minLength: 1, maxLength: 50, description: User-entered, trimmed event type. }
                 starts_at: { type: string, format: date-time, description: Future RFC3339 timestamp with explicit offset or Z. }
+                ends_at: { type: string, format: date-time, description: After starts_at and at most 24 hours later. }
                 capacity: { type: integer, minimum: 1, maximum: 2147483647, description: Includes the host. }
+                repeat_of: { type: string, format: uuid, description: "The plan being done again. You must have been in it, and it must be over or cancelled." }
+                tell_people: { type: boolean, default: false, description: Tell everyone else who was in repeat_of about this plan. Only with repeat_of. }
       responses:
-        '409': { description: Creation receipt already used with different content or correlation context }
+        '403': { description: "The place is someone else's private place or was rejected, or you were not in the plan being repeated" }
+        '409': { description: Creation receipt already used with different content or correlation context, or the plan being repeated is not over }
         '422': { description: The pinned place is outside Lahore. }
         '429': { description: 'Daily limit reached: at most 2 new events per person per Lahore day.' }
         '201':
@@ -346,10 +350,11 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [title, starts_at, capacity]
+              required: [title, starts_at, ends_at, capacity]
               properties:
                 title: { type: string, minLength: 1, maxLength: 200 }
                 starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time, description: After starts_at and at most 24 hours later. }
                 capacity: { type: integer, minimum: 1, maximum: 2147483647 }
       responses:
         '204': { description: Event updated; refresh details and lists }
@@ -382,11 +387,12 @@ paths:
                       viewer:
                         type: object
                         description: Server-configured demo user; not authentication.
-                        required: [id, is_host, is_participant]
+                        required: [id, is_host, is_participant, can_use_place]
                         properties:
                           id: { type: string, format: uuid, nullable: true }
                           is_host: { type: boolean }
                           is_participant: { type: boolean }
+                          can_use_place: { type: boolean, description: Whether they could make a plan at this place themselves. Not in realtime updates. }
                       participants:
                         type: array
                         items: { $ref: '#/components/schemas/Person' }
@@ -531,10 +537,131 @@ paths:
         '400': { description: Invalid, repeated or unsupported parameter }
         '503': { description: Demo identity not configured or user missing }
         '500': { $ref: '#/components/responses/ServerError' }
+  /me/happenings:
+    get:
+      summary: List what the configured demo user has been told about their plans
+      description: Newest first, 50 lines per page. Rows of one kind on one plan share a line while unread and stay together once read. Hidden rows are left out. Responses are no-store.
+      parameters:
+        - name: before
+          in: query
+          description: next_before from the previous page
+          schema: { type: string, pattern: '^[1-9][0-9]*$' }
+      responses:
+        '200':
+          description: One page of lines, with the count for the red badge
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HappeningPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { description: Demo user unavailable }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /me/happenings/seen:
+    put:
+      summary: Clear the red count up to a sequence
+      description: Never moves back. Lines stay unread until they are read.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sequence]
+              properties:
+                sequence: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { description: Demo user unavailable }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /me/happenings/read:
+    put:
+      summary: Mark one line, or everything up to a sequence, as read
+      description: Send either ids (a line's ids) or all_through (the page's sequence, so anything newer stays unread). Ids belonging to someone else are ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                ids: { type: array, minItems: 1, maxItems: 1000, items: { type: string, format: uuid } }
+                all_through: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+      responses:
+        '204': { description: Marked as read }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { description: Demo user unavailable }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /me/chats:
+    get:
+      summary: List the chats of the plans you are in
+      description: Kept until 7 days after a plan starts, cancelled plans included. Latest message first, then plans with no messages, soonest first. unread_count is other people's messages since you joined or last read; unread_chats is how many chats have any. Fetch again when a user_happenings update arrives.
+      responses:
+        '200':
+          description: Your chats
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unread_chats, chats]
+                properties:
+                  unread_chats: { type: integer, minimum: 0 }
+                  chats:
+                    type: array
+                    items:
+                      type: object
+                      required: [event, unread_count, last_message]
+                      properties:
+                        event:
+                          type: object
+                          properties:
+                            id: { type: string, format: uuid }
+                            title: { type: string }
+                            starts_at: { type: string, format: date-time }
+                            place_name: { type: string }
+                            status: { type: string }
+                            is_host: { type: boolean }
+                        unread_count: { type: integer, minimum: 0 }
+                        last_message:
+                          type: object
+                          nullable: true
+                          properties:
+                            id: { type: string, format: uuid }
+                            body: { type: string, maxLength: 200, description: The first 200 characters }
+                            sequence: { type: string }
+                            created_at: { type: string, format: date-time }
+                            sender_name: { type: string }
+                            from_you: { type: boolean }
+                            from_host: { type: boolean }
+        '503': { description: Demo user unavailable }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /events/{id}/chat-read:
+    put:
+      summary: Save the newest chat message you have seen
+      description: Never moves back, and never past the newest message. Sending a message does this by itself.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sequence]
+              properties:
+                sequence: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { description: You are not in this plan }
+        '503': { description: Demo user unavailable }
+        '500': { $ref: '#/components/responses/ServerError' }
   /me/events:
     get:
       summary: List events hosted or joined by the configured demo user
-      description: Independent of the map viewport. Upcoming means scheduled and future; Past includes cancelled, completed and elapsed events. Upcoming sorts by start ascending, Past by start descending, with ID as tie breaker. Pages contain at most 50 events. Offset pages reflect live data; refresh from offset zero after mutations.
+      description: Independent of the map viewport. Upcoming means scheduled and not yet ended, so a running event stays there; Past includes cancelled, completed and ended events. Upcoming sorts by start ascending, Past by start descending, with ID as tie breaker. Pages contain at most 50 events. Offset pages reflect live data; refresh from offset zero after mutations.
       parameters:
         - name: section
           in: query
@@ -721,16 +848,16 @@ components:
       type: object
       additionalProperties: false
       required: [id, action, session_id, interaction_id, interaction_step, trackable_type, trackable_id, source, occurred_at, details]
-      description: Session, Explore, creation/join and chat client contract; other catalogue actions remain disabled. Session starts require id=session_id, null interaction_id/interaction_step/source/trackable_type/trackable_id and empty details. All screen actions require a nonzero interaction_id, positive interaction_step and a source. Creation starts come from event_form with a place or no target (the ＋ can open the form before a place is picked); submissions target a place. In the place picker (event_form, step 2 or later) place_search_selected targets the picked place; place_search_abandoned and location_permission_answered have no target. Views target an event from place_details/your_events/profile/explore. Join attempts target an event from event_details. Chat openings target an event from event_details with step 1 and zero timing. Chat lifecycle rows target an event from event_chat. Other lifecycle rows target a place or nothing from event_form, a place from place_details or an event from event_details. Timed starts/views must be step 1 with zero durations; timed continuations need step >=2. Place views target a place from explore and require referrer_interaction_id and zero timing. Area views target a city or district from explore at step 1 with empty details; event_shared (from celebration or event_details) and celebration_closed (from celebration) target an event at step 1 in their own interaction with a referrer_interaction_id; clients send at most one per session for each area. Referrer IDs are correlation context, not trusted proof of attribution. See docs/activities.md for exact action/detail combinations.
+      description: Session, Explore, creation/join and chat client contract; other catalogue actions remain disabled. Session starts require id=session_id, null interaction_id/interaction_step/source/trackable_type/trackable_id and empty details. All screen actions require a nonzero interaction_id, positive interaction_step and a source. Creation starts come from event_form with a place or no target (the ＋ can open the form before a place is picked); submissions target a place. In the place picker (event_form, step 2 or later) place_search_selected targets the picked place; place_search_abandoned and location_permission_answered have no target. Views target an event from place_details/your_events/profile/explore/happenings. Join attempts target an event from event_details. Chat openings target an event from event_details or happenings, with an optional referrer_interaction_id, step 1 and zero timing. Chat lifecycle rows target an event from event_chat. Other lifecycle rows target a place or nothing from event_form, a place from place_details or an event from event_details. Timed starts/views must be step 1 with zero durations; timed continuations need step >=2. Place views target a place from explore and require referrer_interaction_id and zero timing. Area views target a city or district from explore at step 1 with empty details; event_shared (from celebration, event_details or happenings) and celebration_closed (from celebration) target an event at step 1 in their own interaction with a referrer_interaction_id; clients send at most one per session for each area. notification_opened and notification_banner_dismissed target one of your own happenings from happenings at step 1, or for kind message the event, with the message's ID in message_id. Referrer IDs are correlation context, not trusted proof of attribution. See docs/activities.md for exact action/detail combinations.
       properties:
         id: { type: string, format: uuid }
-        action: { type: string, enum: [session_started, place_viewed, area_viewed, event_creation_started, event_creation_submitted, event_viewed, join_attempted, chat_opened, interaction_paused, interaction_resumed, interaction_closed, place_search_selected, place_search_abandoned, location_permission_answered, place_pinned, event_shared, celebration_closed] }
+        action: { type: string, enum: [session_started, place_viewed, area_viewed, event_creation_started, event_creation_submitted, event_viewed, join_attempted, chat_opened, interaction_paused, interaction_resumed, interaction_closed, place_search_selected, place_search_abandoned, location_permission_answered, place_pinned, event_shared, celebration_closed, notification_opened, notification_banner_dismissed] }
         session_id: { type: string, format: uuid }
         interaction_id: { type: string, format: uuid, nullable: true }
         interaction_step: { type: integer, minimum: 1, maximum: 2147483647, nullable: true }
-        trackable_type: { type: string, enum: [event, place, area], nullable: true }
+        trackable_type: { type: string, enum: [event, place, area, happening], nullable: true }
         trackable_id: { type: string, format: uuid, nullable: true }
-        source: { type: string, enum: [event_form, event_details, event_chat, place_details, your_events, profile, explore, celebration], nullable: true }
+        source: { type: string, enum: [event_form, event_details, event_chat, place_details, your_events, profile, explore, celebration, happenings], nullable: true }
         occurred_at: { type: string, format: date-time }
         details:
           type: object
@@ -742,7 +869,10 @@ components:
             active_ms: { type: integer, minimum: 0, maximum: 9007199254740991 }
             attempt_number: { type: integer, minimum: 1, maximum: 2147483647 }
             viewer_role: { type: string, enum: [host, participant, visitor] }
-            how: { type: string, enum: [whatsapp, share_sheet, map, timed_out, dismissed], description: How the celebration closed (celebration_closed) }
+            how: { type: string, enum: [whatsapp, share_sheet, map, timed_out, dismissed, swiped, replaced], description: "How the celebration closed (celebration_closed: whatsapp, share_sheet, map, timed_out, dismissed) or the banner went away (notification_banner_dismissed: timed_out, swiped, replaced)" }
+            item_count: { type: integer, minimum: 1, description: How many happenings the opened line grouped, or unread messages in the chat (notification_opened) }
+            message_id: { type: string, format: uuid, description: Required for kind message on the notification actions, refused otherwise }
+            age_ms: { type: integer, minimum: 0, description: How old the happening was when opened (notification_opened) }
             shown_ms: { type: integer, minimum: 0, maximum: 3600000, description: How long the celebration showed (celebration_closed) }
             reason: { type: string, enum: [app_backgrounded, screen_hidden, dismissed, completed, back, closed], description: back/closed only on place_search_abandoned }
             position: { type: integer, minimum: 1, maximum: 2147483647, nullable: true, description: 1-based rank for list and search; null for map_dot and pin_duplicate_check }
@@ -750,15 +880,15 @@ components:
             query: { type: string, maxLength: 100, description: What was typed; empty when nothing was }
             location_on: { type: boolean }
             answer: { type: string, enum: [while_using, only_this_time, denied] }
-            via: { type: string, enum: [map_dot, list, search, pin_duplicate_check, cant_find, pin_button, long_press, whatsapp, share_sheet], description: How the place was picked (place_search_selected), the pin started (place_pinned) or the event was shared (event_shared) }
+            via: { type: string, enum: [map_dot, list, search, pin_duplicate_check, cant_find, pin_button, long_press, whatsapp, share_sheet, banner], description: Where a notification was opened (banner or list), or how the place was picked (place_search_selected), the pin started (place_pinned) or the event was shared (event_shared) }
             district: { type: string, description: place_pinned's district slug }
             duplicate_suggested: { type: boolean }
             duplicate_ignored: { type: boolean, description: Only true when a duplicate was suggested }
             private: { type: boolean }
-            kind: { type: string, enum: [chip, typed] }
+            kind: { type: string, enum: [chip, typed, joined, left, full, nobody_in, starts_soon, changed, cancelled, do_it_again, repeated, message], description: "chip or typed on place_pinned; the happening kind, or message, on notification_opened and notification_banner_dismissed" }
             names: { type: array, minItems: 1, maxItems: 20, items: { type: string, minLength: 1, maxLength: 80 }, description: Every name typed along the way }
             rename_count: { type: integer, minimum: 0, description: One less than names }
-            entry: { type: string, enum: [create_tab, place_card], description: Optional on event_creation_started; the bottom-bar ＋ or a place card's Start something link }
+            entry: { type: string, enum: [create_tab, place_card, repeat_past_list, repeat_details, repeat_happening], description: "Optional on event_creation_started: the bottom-bar ＋, a place card's Start something link, or Do it again on the Past list, a plan's page or the morning-after happening" }
             snapshot:
               type: object
               additionalProperties: false
@@ -775,11 +905,57 @@ components:
         type: { type: string, enum: [subscribed, unsubscribed, update, snapshot, resync, error, pong] }
         id: { type: string, format: uuid, nullable: true, description: Outbox update ID when present }
         request_id: { type: string }
-        target_type: { type: string, enum: [event_details, event_messages] }
+        target_type: { type: string, enum: [event_details, event_messages, user_happenings] }
         target_id: { type: string, format: uuid, nullable: true }
         sequence: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
         payload: { type: object, description: Event snapshot, individual chat message, or fallback chat page }
         code: { type: string, description: Structured error category }
+    HappeningPage:
+      type: object
+      required: [sequence, unseen_count, next_before, happenings]
+      properties:
+        sequence: { type: string, description: The newest number given to this user; send it to seen and all_through }
+        unseen_count: { type: integer, minimum: 0, description: Unread lines newer than what the user has seen }
+        next_before: { type: string, nullable: true }
+        happenings:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/HappeningLine' }
+    HappeningLine:
+      type: object
+      required: [id, ids, sequence, kind, tip, read, created_at, starts_at_before, starts_at_after, event, people]
+      properties:
+        id: { type: string, format: uuid, description: The newest row in the line }
+        ids: { type: array, items: { type: string, format: uuid } }
+        sequence: { type: string }
+        kind: { type: string, enum: [joined, left, full, nobody_in, starts_soon, changed, cancelled, do_it_again, repeated] }
+        read: { type: boolean }
+        created_at: { type: string, format: date-time }
+        tip: { type: string, nullable: true, enum: [whatsapp, family, bring_one_more, group_chat, clearer_title, last_call, null], description: What to suggest to the host; only for nobody_in }
+        starts_at_before: { type: string, format: date-time, nullable: true, description: Only for changed }
+        starts_at_after: { type: string, format: date-time, nullable: true, description: Only for changed }
+        event:
+          type: object
+          required: [id, title, starts_at, place_name, status, is_host, host_name, available_spots]
+          properties:
+            id: { type: string, format: uuid }
+            title: { type: string }
+            starts_at: { type: string, format: date-time }
+            place_name: { type: string }
+            status: { type: string }
+            is_host: { type: boolean }
+            host_name: { type: string }
+            available_spots: { type: integer, minimum: 0 }
+        people:
+          type: array
+          description: Who joined or left, newest first; empty for other kinds
+          items:
+            type: object
+            required: [id, display_name, at]
+            properties:
+              id: { type: string, format: uuid }
+              display_name: { type: string }
+              at: { type: string, format: date-time }
     HostSignupInsights:
       type: object
       required: [history_complete, unique_players_joined, unique_players_left, first_signup_at, first_signup_seconds, first_full_at, first_full_seconds, first_full_reason]
@@ -1042,12 +1218,13 @@ components:
         display_name: { type: string }
     EventSummary:
       type: object
-      required: [id, title, type, starts_at, capacity, host, place, spot, status, participant_count, available_spots, is_full, created_at, updated_at]
+      required: [id, title, type, starts_at, ends_at, capacity, host, place, spot, status, participant_count, available_spots, is_full, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         title: { type: string }
         type: { type: string, minLength: 1, maxLength: 50 }
         starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
         capacity: { type: integer, minimum: 1, description: Includes the host. }
         host: { $ref: '#/components/schemas/Person' }
         place:

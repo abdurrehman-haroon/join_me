@@ -1,6 +1,19 @@
 import { uuid } from "expo-modules-core";
 import { useActivityInteraction } from "./ActivitiesProvider";
 import { explore as theme } from "./ExploreCards";
+import { useHoldBanners } from "./HappeningsProvider";
+import {
+  defaultLength,
+  formatClock,
+  hoursText,
+  lengthLabel,
+  minutesBetween,
+  nextSameTime,
+  parseHours,
+  usualLengths,
+} from "./planTimes";
+import SheetKeyboardView from "./SheetKeyboardView";
+import SwitchRow from "./SwitchRow";
 import PlacePicker, {
   forgetPickerPlaces,
   kindName,
@@ -10,9 +23,7 @@ import type { PinnedPlace } from "./PinSheet";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,10 +32,26 @@ import {
   View,
 } from "react-native";
 
+// A finished plan being posted again, which the form fills itself in from.
+export type RepeatedPlan = {
+  id: string;
+  title: string;
+  type: string;
+  starts_at: string;
+  ends_at: string;
+  capacity: number;
+  place: { id: string; name: string; coordinates: [number, number] };
+  spot: { id: string; name: string } | null;
+  // How many others were in it, and whether this person can use its place.
+  people: number;
+  can_use_place: boolean;
+};
+
 export default function EventForm({
   place,
   spots = [],
   event,
+  repeat,
   apiURL,
   entry,
   pickerStart = null,
@@ -39,29 +66,43 @@ export default function EventForm({
     title: string;
     type: "football" | "cricket";
     starts_at: string;
+    ends_at: string;
     capacity: number;
     participant_count: number;
   };
+  // Set when a new event starts from an old one.
+  repeat?: RepeatedPlan;
   apiURL: string;
   // Where a new event's form was opened from, recorded when it starts.
-  entry?: "create_tab" | "place_card";
+  entry?:
+    | "create_tab"
+    | "place_card"
+    | "repeat_past_list"
+    | "repeat_details"
+    | "repeat_happening";
   // Where the place picker's map opens (a district in view, say).
   pickerStart?: PickerStart;
   onClose: () => void;
   // A new event reports its ID and the creation interaction, for what follows posting.
   onSaved: (created?: { id: string; interactionID: string }) => void;
 }) {
+  useHoldBanners("all");
+  // What the fields start from: the event being edited, or the one being repeated.
+  const source = event ?? repeat;
   const [initialStart] = useState(() => {
     if (event) return new Date(event.starts_at);
+    if (repeat) return nextSameTime(repeat.starts_at, Date.now());
     const start = new Date();
     start.setDate(start.getDate() + 1);
     start.setHours(18, 0, 0, 0);
     return start;
   });
-  const [title, setTitle] = useState(event?.title ?? "");
-  const [type, setType] = useState<"football" | "cricket">(
-    event?.type ?? "football",
-  );
+  const [title, setTitle] = useState(source?.title ?? "");
+  const [type, setType] = useState<string>(source?.type ?? "football");
+  // A repeat keeps its kind even when it is not one the form offers.
+  const kinds = [
+    ...new Set([...(repeat ? [repeat.type] : []), "football", "cricket"]),
+  ];
   const [date, setDate] = useState(
     () =>
       `${initialStart.getFullYear()}-${String(initialStart.getMonth() + 1).padStart(2, "0")}-${String(initialStart.getDate()).padStart(2, "0")}`,
@@ -70,8 +111,19 @@ export default function EventForm({
     () =>
       `${String(initialStart.getHours()).padStart(2, "0")}:${String(initialStart.getMinutes()).padStart(2, "0")}`,
   );
-  const [capacity, setCapacity] = useState(String(event?.capacity ?? 10));
-  const [spotID, setSpotID] = useState("");
+  const [length, setLength] = useState(() =>
+    source ? minutesBetween(source.starts_at, source.ends_at) : defaultLength,
+  );
+  // What is typed under "Other"; null while one of the usual lengths is picked.
+  const [otherHours, setOtherHours] = useState<string | null>(() =>
+    usualLengths.includes(length) ? null : hoursText(length),
+  );
+  const minutes = otherHours === null ? length : parseHours(otherHours);
+  const [capacity, setCapacity] = useState(String(source?.capacity ?? 10));
+  const [spotID, setSpotID] = useState(
+    place && repeat?.spot ? repeat.spot.id : "",
+  );
+  const [tellPeople, setTellPeople] = useState(true);
   const [shown, setShown] = useState(false);
   const [chosen, setChosen] = useState<{
     id: string;
@@ -154,6 +206,13 @@ export default function EventForm({
       setError("Choose a start time in the future.");
       return;
     }
+    if (minutes === null) {
+      setError(
+        "Enter how many hours it lasts, up to 24. For example 4 or 2.5.",
+      );
+      return;
+    }
+    const endsAt = new Date(startsAt.getTime() + minutes * 60000);
     const spots = Number(capacity);
     if (
       !/^\d+$/.test(capacity) ||
@@ -189,7 +248,12 @@ export default function EventForm({
         type,
         title: title.trim(),
         starts_at: startsAt.toISOString(),
+        ends_at: endsAt.toISOString(),
         capacity: spots,
+        ...(repeat && {
+          repeat_of: repeat.id,
+          tell_people: tellPeople && repeat.people > 0,
+        }),
       });
       if (!creation || creation.body !== body) {
         interaction.current?.record("event_creation_submitted", {
@@ -224,6 +288,7 @@ export default function EventForm({
                   ...(!event && { place_id: chosen.id, type }),
                   title: title.trim(),
                   starts_at: startsAt.toISOString(),
+                  ends_at: endsAt.toISOString(),
                   capacity: spots,
                 }),
         },
@@ -265,12 +330,19 @@ export default function EventForm({
     }
   }
 
+  const typedStart = new Date(`${date}T${time}:00`).getTime();
+  const endNote =
+    minutes !== null && !Number.isNaN(typedStart)
+      ? `Ends at ${formatClock(new Date(typedStart + minutes * 60000))}. `
+      : "";
+
   return (
     <Modal
       visible
       onShow={() => {
         setShown(true);
-        if (!event && !chosen) setPicking(true);
+        // A repeat first says why last time's place is not filled in.
+        if (!event && !repeat && !chosen) setPicking(true);
       }}
       animationType="slide"
       presentationStyle="pageSheet"
@@ -278,12 +350,11 @@ export default function EventForm({
         if (!pending.current) onClose();
       }}
     >
-      <KeyboardAvoidingView
-        style={styles.root}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
+      <SheetKeyboardView style={styles.root}>
         <View style={styles.heading}>
-          <Text style={styles.kicker}>{event ? "EDIT PLAN" : "NEW PLAN"}</Text>
+          <Text style={styles.kicker}>
+            {event ? "EDIT PLAN" : repeat ? "DO IT AGAIN" : "NEW PLAN"}
+          </Text>
           <Pressable
             accessibilityRole="button"
             disabled={submitting}
@@ -298,7 +369,11 @@ export default function EventForm({
           contentContainerStyle={styles.content}
         >
           <Text style={styles.title}>
-            {event ? "Update your plan." : "Make a plan."}
+            {event
+              ? "Update your plan."
+              : repeat
+                ? "Same again?"
+                : "Make a plan."}
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -325,6 +400,11 @@ export default function EventForm({
               {!!chosen?.detail && (
                 <Text style={styles.muted}>{chosen.detail}</Text>
               )}
+              {repeat && !chosen && (
+                <Text style={styles.muted}>
+                  Last time’s place isn’t yours to use. Pick another.
+                </Text>
+              )}
             </View>
             {!event && (
               <Text style={styles.change}>{chosen ? "Change" : "›"}</Text>
@@ -348,7 +428,7 @@ export default function EventForm({
             </Text>
           ) : (
             <View style={styles.types}>
-              {(["football", "cricket"] as const).map((option) => (
+              {kinds.map((option) => (
                 <Pressable
                   key={option}
                   accessibilityRole="button"
@@ -360,7 +440,7 @@ export default function EventForm({
                   <Text
                     style={[styles.action, type === option && styles.white]}
                   >
-                    {option === "football" ? "Football" : "Cricket"}
+                    {option[0].toUpperCase() + option.slice(1)}
                   </Text>
                 </Pressable>
               ))}
@@ -417,7 +497,51 @@ export default function EventForm({
             autoCapitalize="none"
             style={styles.input}
           />
-          <Text style={styles.muted}>Uses your phone’s local time zone.</Text>
+          <Text style={styles.label}>HOW LONG?</Text>
+          <View style={styles.types}>
+            {[...usualLengths, null].map((option) => {
+              const selected =
+                option === null
+                  ? otherHours !== null
+                  : otherHours === null && length === option;
+              return (
+                <Pressable
+                  key={option ?? "other"}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  disabled={submitting || uncertainCreation}
+                  onPress={() => {
+                    if (option === null) {
+                      setOtherHours((typed) => typed ?? "");
+                    } else {
+                      setLength(option);
+                      setOtherHours(null);
+                    }
+                  }}
+                  style={[styles.type, selected && styles.selectedType]}
+                >
+                  <Text style={[styles.action, selected && styles.white]}>
+                    {option === null ? "Other" : lengthLabel(option)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {otherHours !== null && (
+            <TextInput
+              accessibilityLabel="Length in hours"
+              placeholder="Hours, for example 4.5"
+              placeholderTextColor={theme.muted}
+              value={otherHours}
+              onChangeText={setOtherHours}
+              editable={!submitting && !uncertainCreation}
+              keyboardType="decimal-pad"
+              style={styles.input}
+            />
+          )}
+          <Text style={styles.muted}>
+            {endNote}Uses your phone’s local time zone.
+          </Text>
           <Text style={styles.label}>HOW MANY PEOPLE · INCLUDING YOU</Text>
           <TextInput
             accessibilityLabel="Capacity including host"
@@ -427,6 +551,20 @@ export default function EventForm({
             keyboardType="number-pad"
             style={styles.input}
           />
+          {repeat && repeat.people > 0 && (
+            <SwitchRow
+              title={
+                repeat.people === 1
+                  ? "Tell the other person from last time"
+                  : `Tell the ${repeat.people} people from last time`
+              }
+              label="Tell the people from last time"
+              value={tellPeople}
+              onChange={setTellPeople}
+              disabled={submitting || uncertainCreation}
+              color={theme.red}
+            />
+          )}
           {!!error && (
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
@@ -451,7 +589,7 @@ export default function EventForm({
             )}
           </Pressable>
         </ScrollView>
-      </KeyboardAvoidingView>
+      </SheetKeyboardView>
       {picking && (
         <PlacePicker
           apiURL={apiURL}

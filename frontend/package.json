@@ -30,7 +30,9 @@
     "lint": "expo lint",
     "test:realtime": "node --test tests/realtime.test.cjs",
     "test:activities": "node --test tests/activities.test.cjs",
-    "test:look-around": "node --test tests/lookAround.test.cjs"
+    "test:look-around": "node --test tests/lookAround.test.cjs",
+    "test:happenings": "node --test tests/happenings.test.cjs",
+    "test:plan-times": "node --test tests/planTimes.test.cjs"
   },
   "private": true
 }

@@ -92,13 +92,13 @@ func TestPersonalActivity(t *testing.T) {
 	if string(empty["joined"]) != "0" || string(empty["history"]) != "[]" || string(empty["sports"]) != "[]" || string(empty["grounds"]) != "[]" {
 		t.Fatalf("bad empty response: %s", empty)
 	}
-	exec(`INSERT INTO events(id,host_id,place_id,status_id,title,type,starts_at,capacity)
+	exec(`INSERT INTO events(id,host_id,place_id,status_id,title,type,starts_at,ends_at,capacity)
         SELECT ('30000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
             CASE WHEN n=1 THEN $1::uuid ELSE '20000000-0000-4000-8000-000000000002'::uuid END,
             '00000000-0000-4000-8000-000000000100',
             CASE WHEN n IN (1,3) THEN '10000000-0000-4000-8000-000000000002'::uuid ELSE '10000000-0000-4000-8000-000000000001'::uuid END,
             'Event '||n, CASE WHEN n=3 THEN 'cricket' ELSE 'football' END,
-            now()+interval '1 day',10 FROM generate_series(1,5) n`, actor)
+            now()+interval '1 day',now()+interval '1 day 2 hours',10 FROM generate_series(1,5) n`, actor)
 	exec(`INSERT INTO event_participants(event_id,user_id) VALUES
         ('30000000-0000-4000-8000-000000000001',$1),
         ('30000000-0000-4000-8000-000000000002',$1),

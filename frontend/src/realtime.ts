@@ -1,4 +1,5 @@
-export type TargetType = "event_details" | "event_messages";
+export type TargetType =
+  "event_details" | "event_messages" | "user_happenings";
 export type LiveStatus =
   "connecting" | "live" | "reconnecting" | "fallback" | "offline";
 export type LiveFrame = {

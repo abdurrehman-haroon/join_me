@@ -192,6 +192,11 @@ func (handler Handler) Messages(w http.ResponseWriter, request *http.Request) {
 			http.Error(w, "could not send message", http.StatusInternalServerError)
 			return
 		}
+		if err = recordMessageNudge(request.Context(), queries, eventID, handler.DemoUserID, sequence); err != nil {
+			log.Printf("nudge chat members: %v", err)
+			http.Error(w, "could not send message", http.StatusInternalServerError)
+			return
+		}
 		saved, err := queries.GetMessageWithSender(request.Context(), input.ID)
 		if err == nil {
 			var payload []byte

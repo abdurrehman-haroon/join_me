@@ -16,16 +16,20 @@ SELECT CASE $1::activity_trackable_type
     WHEN 'event' THEN EXISTS(SELECT 1 FROM events WHERE events.id = $2)
     WHEN 'place' THEN EXISTS(SELECT 1 FROM places WHERE places.id = $2)
     WHEN 'area' THEN EXISTS(SELECT 1 FROM areas WHERE areas.id = $2)
+    -- Only your own happenings.
+    WHEN 'happening' THEN EXISTS(SELECT 1 FROM happenings
+        WHERE happenings.id = $2 AND happenings.user_id = $3)
 END::boolean AS target_exists
 `
 
 type ActivityTargetExistsParams struct {
 	TrackableType ActivityTrackableType
 	TrackableID   pgtype.UUID
+	UserID        pgtype.UUID
 }
 
 func (q *Queries) ActivityTargetExists(ctx context.Context, arg ActivityTargetExistsParams) (bool, error) {
-	row := q.db.QueryRow(ctx, activityTargetExists, arg.TrackableType, arg.TrackableID)
+	row := q.db.QueryRow(ctx, activityTargetExists, arg.TrackableType, arg.TrackableID, arg.UserID)
 	var target_exists bool
 	err := row.Scan(&target_exists)
 	return target_exists, err

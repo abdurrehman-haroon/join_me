@@ -72,7 +72,8 @@ func TestActivitiesAndSafeCreation(t *testing.T) {
 		return response
 	}
 	key := "30000000-0000-4000-8000-000000000003"
-	body := fmt.Sprintf(`{"place_id":"00000000-0000-4000-8000-000000000100","title":"Tracked","type":"football","starts_at":%q,"capacity":2}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	body := fmt.Sprintf(`{"place_id":"00000000-0000-4000-8000-000000000100","title":"Tracked","type":"football","starts_at":%q,"ends_at":%q,"capacity":2}`,
+		time.Now().Add(time.Hour).UTC().Format(time.RFC3339), time.Now().Add(3*time.Hour).UTC().Format(time.RFC3339))
 	responses := make(chan *httptest.ResponseRecorder, 2)
 	var wait sync.WaitGroup
 	for range 2 {
@@ -119,7 +120,7 @@ func TestActivitiesAndSafeCreation(t *testing.T) {
 		t.Fatal("old join replay rejoined")
 	}
 	// Receipt replay still works after the game's original kickoff.
-	pool.Exec(ctx, "UPDATE events SET starts_at=now()-interval '1 hour' WHERE id=$1", eventID)
+	pool.Exec(ctx, "UPDATE events SET starts_at=now()-interval '1 hour', ends_at=now()+interval '1 hour' WHERE id=$1", eventID)
 	if response := call("POST", "/events", body, key); response.Code != 201 {
 		t.Fatal("could not replay existing creation")
 	}

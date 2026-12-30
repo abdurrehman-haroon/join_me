@@ -93,3 +93,24 @@ Plan only; keep the current user-configured goals and implementation unchanged f
 Examples: 0 attended → 2; 1 → 2; 2 → 3; 3 → 5; 4 → 6. Round upward to a whole event. Calculate from actual attendance, not the previous target or signup count; preserve the existing host/joiner separation for joiner goals.
 
 This depends on implementing reliable attendance confirmation first. Define job timezone/period boundaries, late attendance corrections and safe repeat execution before implementation. Reassess activity recording and goal-update delivery during that feature's planning. The job and attendance-based goal calculation remain future work.
+
+## Happenings (2026-12-29)
+
+In-app notifications, on a tab after the ＋ with Updates and Chats. Built in four slices: the backend for joins, leaves, full, time changes and cancellations (done); the tab, red count, banner and tracking (done); the Chats list with unread counts and message banners (done); reminders (done). Chat messages stay out of Updates so one message never counts twice. Reminders halve the time from posting to the start, down to 1 hour, on a job that runs every 30 minutes and rounds each step back to the half hour; until someone joins, the host gets "Nobody's in yet" with a tip instead of "Starts in". Lines show for 30 days and rows are kept.
+
+Freshness: a live nudge on each person's own `user_happenings` target, with the existing long-poll fallback, then one HTTP fetch. Reconnecting and opening the app fetch too.
+
+Tracking: `notification_opened` and `notification_banner_dismissed` (docs/activities.md). The `happenings` rows already say what was sent, so there is no "sent" activity.
+
+## Do it again (finalized 2026-12-30)
+
+Repeating a finished plan. Three slices, all done: end times; the "Do it again" button and filled-in form; the two happenings. All of its schema is in migration 000022.
+
+- End time: hosts pick a length (1h, 1½h, 2h, 3h or typed hours, 2h by default). A running plan stays in Upcoming as "Happening now"; joining still closes at the start. Only a new start time is news to people.
+- Who: anyone who was in the plan, once it is over or cancelled; they host the new one. Someone else's private place has to be picked again. It counts toward the 2 new plans a day.
+- Where: a button on past plans (the list and the plan's page), plus `do_it_again` to the host at the first 11am Lahore time after the plan ends (a `reminders` row of kind `event_ended`). Not sent if it was cancelled, nobody else joined, or it has been repeated. A new time moves it.
+- The form: same details, the next matching weekday and time still ahead, and a switch "Tell the N people from last time", on by default.
+- Telling people: `repeated` to everyone from the old plan except the new host, unless switched off. Cancelling the new plan hides it.
+- API: `POST /events` takes `repeat_of` and `tell_people`; `GET /me/happenings` adds the host's name.
+- Tracking: `event_creation_started` says where it came from (happening, past list, plan page); `event_created` says which plan it repeats and how many people were told.
+- Later: weekly plans that repeat themselves, groups, ratings and who showed up.

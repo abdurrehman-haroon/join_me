@@ -64,10 +64,10 @@ WITH sample_events (number, osm_ref, spot_slug, title, type, days_ahead, local_t
     JOIN places ON places.osm_ref = sample_events.osm_ref
     LEFT JOIN place_spots ON place_spots.place_id = places.id AND place_spots.slug = sample_events.spot_slug
 ), saved_events AS (
-    INSERT INTO events (id, host_id, place_id, spot_id, status_id, title, type, starts_at, capacity)
-    SELECT id, host_id, place_id, spot_id, '10000000-0000-4000-8000-000000000001', title, type, starts_at, capacity
+    INSERT INTO events (id, host_id, place_id, spot_id, status_id, title, type, starts_at, ends_at, capacity)
+    SELECT id, host_id, place_id, spot_id, '10000000-0000-4000-8000-000000000001', title, type, starts_at, starts_at + interval '2 hours', capacity
     FROM resolved_events
-    ON CONFLICT (id) DO UPDATE SET starts_at = EXCLUDED.starts_at
+    ON CONFLICT (id) DO UPDATE SET starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at
     RETURNING id
 )
 -- Seat 0 is the host, as CreateEvent guarantees; guests are the next demo users.

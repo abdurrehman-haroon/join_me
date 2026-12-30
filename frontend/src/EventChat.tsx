@@ -1,15 +1,16 @@
 import { useActivityInteraction } from "./ActivitiesProvider";
+import type { ActivitySource } from "./activities";
+import { useHappenings, useHoldBanners } from "./HappeningsProvider";
 import { compareSequence, validSequence } from "./realtime";
 import { useRealtimeTarget, liveStatusText } from "./RealtimeProvider";
+import SheetKeyboardView from "./SheetKeyboardView";
 import { uuid } from "expo-modules-core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   AppState,
   FlatList,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -55,6 +56,10 @@ export default function EventChat({
   apiURL,
   visible,
   eventWritable,
+  source = "event_details",
+  referrerInteractionID,
+  overlay,
+  covered,
   onClose,
 }: {
   eventID: string;
@@ -62,6 +67,12 @@ export default function EventChat({
   apiURL: string;
   visible: boolean;
   eventWritable: boolean;
+  source?: ActivitySource;
+  referrerInteractionID?: string;
+  // Drawn over the chat, which covers the screen behind it.
+  overlay: ReactNode;
+  // Something opened from the overlay hides the chat, so nothing here is being read.
+  covered: boolean;
   onClose: () => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -87,11 +98,24 @@ export default function EventChat({
 
   const interaction = useActivityInteraction({
     enabled: visible && shown && loadedForVisit && !denied,
-    visible: visible && shown,
+    visible: visible && shown && !covered,
     target: { type: "event", id: eventID },
-    source: "event_details",
+    source,
     startAction: "chat_opened",
+    details: referrerInteractionID
+      ? { referrer_interaction_id: referrerInteractionID }
+      : {},
   });
+  useHoldBanners(visible && !covered ? eventID : null);
+  const { markChatRead } = useHappenings();
+  // Newest first, so this is the latest message on the phone.
+  const latestSequence = messages[0]?.sequence;
+  const reading = visible && shown && loadedForVisit && !denied && !covered;
+  useEffect(() => {
+    if (reading && latestSequence) markChatRead(eventID, latestSequence);
+    // markChatRead changes with every refresh; only a newer message should save again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reading, latestSequence, eventID]);
 
   const newest = useRef("");
   const oldest = useRef("");
@@ -323,10 +347,7 @@ export default function EventChat({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <KeyboardAvoidingView
-        style={styles.root}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
+      <SheetKeyboardView style={styles.root}>
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
             <Text style={styles.kicker}>EVENT CHAT</Text>
@@ -480,7 +501,8 @@ export default function EventChat({
             </Pressable>
           </View>
         )}
-      </KeyboardAvoidingView>
+      </SheetKeyboardView>
+      {overlay}
     </Modal>
   );
 }

@@ -121,6 +121,17 @@ func TestChatActivityContract(t *testing.T) {
 	if err := opened.validate(time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	happenings := database.ActivitySourceHappenings
+	fromHappenings := opened
+	fromHappenings.Source = &happenings
+	fromHappenings.Details = json.RawMessage(`{"elapsed_ms":0,"active_ms":0,"referrer_interaction_id":"30000000-0000-4000-8000-000000000009"}`)
+	if err := fromHappenings.validate(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	fromHappenings.Details = json.RawMessage(`{"elapsed_ms":0,"active_ms":0,"referrer_interaction_id":null}`)
+	if fromHappenings.validate(time.Now()) == nil {
+		t.Fatal("accepted a null referrer")
+	}
 	paused := opened
 	paused.Action = database.ActivityActionInteractionPaused
 	paused.Source = &chatSource
@@ -162,6 +173,9 @@ func TestCreationStartEntry(t *testing.T) {
 		`{"elapsed_ms":0,"active_ms":0}`,
 		`{"elapsed_ms":0,"active_ms":0,"entry":"create_tab"}`,
 		`{"elapsed_ms":0,"active_ms":0,"entry":"place_card"}`,
+		`{"elapsed_ms":0,"active_ms":0,"entry":"repeat_past_list"}`,
+		`{"elapsed_ms":0,"active_ms":0,"entry":"repeat_details"}`,
+		`{"elapsed_ms":0,"active_ms":0,"entry":"repeat_happening"}`,
 	} {
 		started.Details = json.RawMessage(details)
 		if err := started.validate(time.Now()); err != nil {
@@ -401,6 +415,7 @@ func TestSharingContract(t *testing.T) {
 	id.Scan("30000000-0000-4000-8000-000000000005")
 	eventType, placeType := database.ActivityTrackableTypeEvent, database.ActivityTrackableTypePlace
 	celebration, details, form := database.ActivitySourceCelebration, database.ActivitySourceEventDetails, database.ActivitySourceEventForm
+	reminder := database.ActivitySourceHappenings
 	first, second := int32(1), int32(2)
 	moment := func(action database.ActivityAction, source *database.ActivitySource, body string) clientActivity {
 		return clientActivity{ID: id, SessionID: id, InteractionID: id, InteractionStep: &first, Action: action,
@@ -411,6 +426,7 @@ func TestSharingContract(t *testing.T) {
 	for _, activity := range []clientActivity{
 		moment(shared, &celebration, `{"via":"whatsapp",`+referrer+`}`),
 		moment(shared, &details, `{"via":"share_sheet",`+referrer+`}`),
+		moment(shared, &reminder, `{"via":"whatsapp",`+referrer+`}`),
 		moment(closed, &celebration, `{"how":"timed_out","shown_ms":5000,`+referrer+`}`),
 		moment(closed, &celebration, `{"how":"map","shown_ms":1200,`+referrer+`}`),
 	} {
@@ -439,6 +455,69 @@ func TestSharingContract(t *testing.T) {
 	} {
 		if activity.validate(time.Now()) == nil {
 			t.Fatalf("accepted %s from %v: %s", activity.Action, *activity.Source, activity.Details)
+		}
+	}
+}
+
+func TestNotificationContract(t *testing.T) {
+	var id pgtype.UUID
+	id.Scan("30000000-0000-4000-8000-000000000001")
+	step := int32(1)
+	happening, source := database.ActivityTrackableTypeHappening, database.ActivitySourceHappenings
+	opened, dismissed := database.ActivityActionNotificationOpened, database.ActivityActionNotificationBannerDismissed
+	moment := func(action database.ActivityAction, details string) clientActivity {
+		return clientActivity{ID: id, Action: action, SessionID: id, InteractionID: id, InteractionStep: &step,
+			TrackableType: &happening, TrackableID: id, Source: &source, OccurredAt: time.Now(), Details: json.RawMessage(details)}
+	}
+	for _, activity := range []clientActivity{
+		moment(opened, `{"kind":"joined","via":"list","item_count":3,"age_ms":0}`),
+		moment(opened, `{"kind":"cancelled","via":"banner","item_count":1,"age_ms":1200}`),
+		moment(dismissed, `{"kind":"full","how":"timed_out"}`),
+		moment(dismissed, `{"kind":"left","how":"swiped"}`),
+		moment(dismissed, `{"kind":"changed","how":"replaced"}`),
+	} {
+		if err := activity.validate(time.Now()); err != nil {
+			t.Fatalf("%s: %v", activity.Details, err)
+		}
+	}
+	plan := database.ActivityTrackableTypeEvent
+	about := func(action database.ActivityAction, details string) clientActivity {
+		activity := moment(action, details)
+		activity.TrackableType = &plan
+		return activity
+	}
+	const message = `"kind":"message","message_id":"30000000-0000-4000-8000-000000000007"`
+	for _, activity := range []clientActivity{
+		about(opened, `{`+message+`,"via":"banner","item_count":2,"age_ms":10}`),
+		about(dismissed, `{`+message+`,"how":"timed_out"}`),
+	} {
+		if err := activity.validate(time.Now()); err != nil {
+			t.Fatalf("%s: %v", activity.Details, err)
+		}
+	}
+	good := `{"kind":"joined","via":"list","item_count":3,"age_ms":0}`
+	event, details, second := database.ActivityTrackableTypeEvent, database.ActivitySourceEventDetails, int32(2)
+	onEvent, elsewhere, later := moment(opened, good), moment(opened, good), moment(opened, good)
+	onEvent.TrackableType, elsewhere.Source, later.InteractionStep = &event, &details, &second
+	for _, activity := range []clientActivity{
+		onEvent, elsewhere, later,
+		moment(dismissed, `{`+message+`,"how":"timed_out"}`),
+		about(dismissed, `{"kind":"message","how":"timed_out"}`),
+		about(dismissed, `{`+message+`,"how":"timed_out","body":"private"}`),
+		moment(dismissed, `{"kind":"full","how":"timed_out","message_id":"30000000-0000-4000-8000-000000000007"}`),
+		moment(opened, `null`), moment(opened, `{}`),
+		moment(opened, `{"kind":"party","via":"list","item_count":3,"age_ms":0}`),
+		moment(opened, `{"kind":"joined","via":"push","item_count":3,"age_ms":0}`),
+		moment(opened, `{"kind":"joined","via":"list","item_count":0,"age_ms":0}`),
+		moment(opened, `{"kind":"joined","via":"list","item_count":1,"age_ms":-1}`),
+		moment(opened, `{"kind":"joined","via":"list","item_count":1}`),
+		moment(opened, `{"kind":"joined","via":"list","item_count":1,"age_ms":0,"how":"swiped"}`),
+		moment(opened, `{"kind":"joined","via":"list","item_count":1,"age_ms":0,"title":"Chai"}`),
+		moment(dismissed, `{"kind":"joined"}`), moment(dismissed, `{"kind":"joined","how":"tapped"}`),
+		moment(dismissed, `{"kind":"joined","how":"swiped","via":"banner"}`),
+	} {
+		if activity.validate(time.Now()) == nil {
+			t.Fatalf("accepted %s", activity.Details)
 		}
 	}
 }

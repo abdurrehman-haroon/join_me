@@ -165,7 +165,7 @@ func (handler Handler) Ingest(w http.ResponseWriter, request *http.Request) {
 			found := true
 			var targetErr error
 			if trackable.Valid {
-				found, targetErr = handler.Queries.ActivityTargetExists(request.Context(), database.ActivityTargetExistsParams{TrackableType: trackable.ActivityTrackableType, TrackableID: activity.TrackableID})
+				found, targetErr = handler.Queries.ActivityTargetExists(request.Context(), database.ActivityTargetExistsParams{TrackableType: trackable.ActivityTrackableType, TrackableID: activity.TrackableID, UserID: handler.DemoUserID})
 			}
 			if targetErr != nil {
 				http.Error(w, "could not validate activity target", 500)
@@ -232,7 +232,7 @@ func (activity clientActivity) validate(now time.Time) error {
 	}
 	if (activity.TrackableType != nil) != activity.TrackableID.Valid ||
 		(activity.TrackableID.Valid && activity.TrackableID.Bytes == [16]byte{}) ||
-		(activity.TrackableType != nil && targetType != database.ActivityTrackableTypeEvent && targetType != database.ActivityTrackableTypePlace && targetType != database.ActivityTrackableTypeArea) {
+		(activity.TrackableType != nil && targetType != database.ActivityTrackableTypeEvent && targetType != database.ActivityTrackableTypePlace && targetType != database.ActivityTrackableTypeArea && targetType != database.ActivityTrackableTypeHappening) {
 		return errors.New("trackable type and nonzero ID must both be supplied or null")
 	}
 	if activity.Action == database.ActivityActionSessionStarted {
@@ -263,6 +263,9 @@ func (activity clientActivity) validate(now time.Time) error {
 	}
 	if activity.Action == database.ActivityActionEventShared || activity.Action == database.ActivityActionCelebrationClosed {
 		return validateShare(activity.Action, targetType, source, step, activity.InteractionID, activity.Details)
+	}
+	if activity.Action == database.ActivityActionNotificationOpened || activity.Action == database.ActivityActionNotificationBannerDismissed {
+		return validateNotification(activity.Action, targetType, source, step, activity.Details)
 	}
 	if activity.Action == database.ActivityActionPlaceViewed {
 		if targetType != database.ActivityTrackableTypePlace || source != database.ActivitySourceExplore || step != 1 {
@@ -342,12 +345,12 @@ func (activity clientActivity) validate(now time.Time) error {
 			return errors.New("this picker activity comes from event_form with no target")
 		}
 	case database.ActivityActionEventViewed:
-		if targetType != database.ActivityTrackableTypeEvent || (source != database.ActivitySourcePlaceDetails && source != database.ActivitySourceYourEvents && source != database.ActivitySourceProfile && source != database.ActivitySourceExplore) {
+		if targetType != database.ActivityTrackableTypeEvent || (source != database.ActivitySourcePlaceDetails && source != database.ActivitySourceYourEvents && source != database.ActivitySourceProfile && source != database.ActivitySourceExplore && source != database.ActivitySourceHappenings) {
 			return errors.New("invalid event view target/source")
 		}
 	case database.ActivityActionChatOpened:
-		if targetType != database.ActivityTrackableTypeEvent || source != database.ActivitySourceEventDetails {
-			return errors.New("chat opening targets an event from event_details")
+		if targetType != database.ActivityTrackableTypeEvent || (source != database.ActivitySourceEventDetails && source != database.ActivitySourceHappenings) {
+			return errors.New("chat opening targets an event from event_details or happenings")
 		}
 	case database.ActivityActionJoinAttempted:
 		if targetType != database.ActivityTrackableTypeEvent || source != database.ActivitySourceEventDetails {
@@ -411,6 +414,9 @@ func (activity clientActivity) validate(now time.Time) error {
 	if activity.Action == database.ActivityActionEventViewed {
 		allowed["snapshot"] = true
 		allowed["viewer_role"] = true
+	}
+	// The notification tap that led here, when there was one.
+	if activity.Action == database.ActivityActionEventViewed || activity.Action == database.ActivityActionChatOpened {
 		allowed["referrer_interaction_id"] = true
 		if _, present := keys["referrer_interaction_id"]; present && (details.Referrer == nil || !details.Referrer.Valid || details.Referrer.Bytes == [16]byte{} || *details.Referrer == activity.InteractionID) {
 			return errors.New("invalid referrer interaction ID")
@@ -432,11 +438,16 @@ func (activity clientActivity) validate(now time.Time) error {
 			return err
 		}
 	}
-	// Where the host opened the form: the bottom-bar ＋ or a place card's link.
+	// Where the host opened the form: the bottom-bar ＋, a place card's link, or "Do it
+	// again" on the Past list, a plan's page or the morning-after happening.
 	if activity.Action == database.ActivityActionEventCreationStarted {
 		allowed["entry"] = true
-		if _, present := keys["entry"]; present && details.Entry != "create_tab" && details.Entry != "place_card" {
-			return errors.New("entry must be create_tab or place_card")
+		if _, present := keys["entry"]; present {
+			switch details.Entry {
+			case "create_tab", "place_card", "repeat_past_list", "repeat_details", "repeat_happening":
+			default:
+				return errors.New("entry must be create_tab, place_card, repeat_past_list, repeat_details or repeat_happening")
+			}
 		}
 	}
 	for key := range keys {
@@ -533,9 +544,10 @@ func validatePin(via, district string, suggested, ignored, private *bool, kind s
 }
 
 // validateShare checks the two sharing moments, each its own interaction at step one
-// on an event. event_shared: via whatsapp or share_sheet, from the celebration or event
-// details. celebration_closed: how it closed and how long it showed. Both carry the
-// interaction they came from (creation, or the details screen) as referrer.
+// on an event. event_shared: via whatsapp or share_sheet, from the celebration, event
+// details or a reminder in happenings. celebration_closed: how it closed and how long it
+// showed. Both carry the interaction they came from (creation, the details screen or the
+// tap on the reminder) as referrer.
 func validateShare(action database.ActivityAction, target database.ActivityTrackableType, source database.ActivitySource,
 	step int32, interaction pgtype.UUID, raw json.RawMessage) error {
 	if target != database.ActivityTrackableTypeEvent || step != 1 {
@@ -556,8 +568,8 @@ func validateShare(action database.ActivityAction, target database.ActivityTrack
 		return errors.New("sharing activities need a distinct referrer_interaction_id")
 	}
 	if action == database.ActivityActionEventShared {
-		if source != database.ActivitySourceCelebration && source != database.ActivitySourceEventDetails {
-			return errors.New("events are shared from the celebration or event details")
+		if source != database.ActivitySourceCelebration && source != database.ActivitySourceEventDetails && source != database.ActivitySourceHappenings {
+			return errors.New("events are shared from the celebration, event details or happenings")
 		}
 		if details.Via != "whatsapp" && details.Via != "share_sheet" {
 			return errors.New("via must be whatsapp or share_sheet")
@@ -580,6 +592,66 @@ func validateShare(action database.ActivityAction, target database.ActivityTrack
 	}
 	if details.Via != "" {
 		return errors.New("via belongs to event_shared")
+	}
+	return nil
+}
+
+// validateNotification checks the two moments around a notification, each its own
+// interaction at step one from happenings. The target is the line's newest happening, or
+// the plan for a chat message, which has no happening; message_id then says which one.
+// notification_opened: where it was tapped, how many it grouped and how old it was.
+// notification_banner_dismissed: how the banner went away without a tap.
+func validateNotification(action database.ActivityAction, target database.ActivityTrackableType, source database.ActivitySource,
+	step int32, raw json.RawMessage) error {
+	if source != database.ActivitySourceHappenings || step != 1 {
+		return errors.New("notification activities come from happenings at step one")
+	}
+	var details struct {
+		Kind      string       `json:"kind"`
+		MessageID *pgtype.UUID `json:"message_id"`
+		Via       string       `json:"via"`
+		How       string       `json:"how"`
+		ItemCount *int32       `json:"item_count"`
+		AgeMS     *int64       `json:"age_ms"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&details); err != nil {
+		return errors.New("invalid notification details")
+	}
+	if details.Kind == "message" {
+		if target != database.ActivityTrackableTypeEvent || details.MessageID == nil || !details.MessageID.Valid || details.MessageID.Bytes == [16]byte{} {
+			return errors.New("a message notification targets its event and needs message_id")
+		}
+	} else {
+		switch database.HappeningKind(details.Kind) {
+		case database.HappeningKindJoined, database.HappeningKindLeft, database.HappeningKindFull, database.HappeningKindNobodyIn,
+			database.HappeningKindStartsSoon, database.HappeningKindChanged, database.HappeningKindCancelled,
+			database.HappeningKindDoItAgain, database.HappeningKindRepeated:
+		default:
+			return errors.New("kind must be message or a happening kind")
+		}
+		if target != database.ActivityTrackableTypeHappening || details.MessageID != nil {
+			return errors.New("a happening notification targets the happening and has no message_id")
+		}
+	}
+	if action == database.ActivityActionNotificationBannerDismissed {
+		if details.How != "timed_out" && details.How != "swiped" && details.How != "replaced" {
+			return errors.New("how must be timed_out, swiped or replaced")
+		}
+		if details.Via != "" || details.ItemCount != nil || details.AgeMS != nil {
+			return errors.New("via, item_count and age_ms belong to notification_opened")
+		}
+		return nil
+	}
+	if details.Via != "banner" && details.Via != "list" {
+		return errors.New("via must be banner or list")
+	}
+	if details.ItemCount == nil || *details.ItemCount < 1 || details.AgeMS == nil || *details.AgeMS < 0 {
+		return errors.New("item_count of 1 or more and age_ms of 0 or more are required")
+	}
+	if details.How != "" {
+		return errors.New("how belongs to notification_banner_dismissed")
 	}
 	return nil
 }

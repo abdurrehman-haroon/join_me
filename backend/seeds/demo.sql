@@ -9,22 +9,22 @@ INSERT INTO users (id, display_name) VALUES
     ('20000000-0000-4000-8000-000000000006', 'Demo Zain')
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO events (id, host_id, place_id, spot_id, status_id, title, type, starts_at, capacity) VALUES
+INSERT INTO events (id, host_id, place_id, spot_id, status_id, title, type, starts_at, ends_at, capacity) VALUES
     ('30000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001',
      '00000000-0000-4000-8000-000000000100', '00000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001',
-     'Demo: evening football', 'football', statement_timestamp() + interval '1 day', 10),
+     'Demo: evening football', 'football', statement_timestamp() + interval '1 day', statement_timestamp() + interval '1 day' + interval '2 hours', 10),
     ('30000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002',
      '00000000-0000-4000-8000-000000000100', '00000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000001',
-     'Demo: cricket (full)', 'cricket', statement_timestamp() + interval '2 days', 4),
+     'Demo: cricket (full)', 'cricket', statement_timestamp() + interval '2 days', statement_timestamp() + interval '2 days' + interval '2 hours', 4),
     ('30000000-0000-4000-8000-000000000003', '20000000-0000-4000-8000-000000000003',
      '00000000-0000-4000-8000-000000000100', '00000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000002',
-     'Demo: cancelled football', 'football', statement_timestamp() + interval '3 days', 10),
+     'Demo: cancelled football', 'football', statement_timestamp() + interval '3 days', statement_timestamp() + interval '3 days' + interval '2 hours', 10),
     ('30000000-0000-4000-8000-000000000004', '20000000-0000-4000-8000-000000000004',
      '00000000-0000-4000-8000-000000000100', '00000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000003',
-     'Demo: completed cricket', 'cricket', statement_timestamp() - interval '1 day', 6),
+     'Demo: completed cricket', 'cricket', statement_timestamp() - interval '1 day', statement_timestamp() - interval '1 day' + interval '2 hours', 6),
     ('30000000-0000-4000-8000-000000000005', '20000000-0000-4000-8000-000000000002',
      '00000000-0000-4000-8000-000000000100', '00000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000001',
-     'Demo: joinable cricket', 'cricket', statement_timestamp() + interval '1 day 12 hours', 8)
+     'Demo: joinable cricket', 'cricket', statement_timestamp() + interval '1 day 12 hours', statement_timestamp() + interval '1 day 12 hours' + interval '2 hours', 8)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO event_participants (event_id, user_id) VALUES

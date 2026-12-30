@@ -2,7 +2,7 @@
 
 1. Start: read `docs/project.md`, `docs/plan.md`, and `docs/handoff.md`. Read `design/README.md` for design work, `openapi.yaml` for API work, `frontend/AGENTS.md` for frontend work, `docs/explore-performance.md` for Explore or map UX work, and `docs/how-we-build.md` for any feature work.
 2. Work directly on `main`; do not create feature branches. Keep API changes aligned with `openapi.yaml`.
-3. Finish: run `make check`. Keep `docs/project.md`, `docs/plan.md`, and `docs/handoff.md` current when decisions, scope, or implementation state change. Leave changes uncommitted for user review.
+3. Finish: run `make check`. Keep `docs/project.md`, `docs/plan.md`, and `docs/handoff.md` current when decisions, scope, or implementation state change.
 4. After frontend changes, reload the local development app and verify the updated screen in the simulator when available. Tell the user which server is running and how to reload it themselves.
 
 Code quality, always: favor readable, explicit, domain-named code with the main flow visible. Avoid needless layers, helpers, hooks, interfaces, and unrelated refactors. Keep validation, authorization, errors, concurrency, SQL, and coordinates easy to trace; test behavior and review the diff for readability.
@@ -19,6 +19,6 @@ For every new or changed feature, explicitly assess whether activities should be
 
 For every new or changed feature, discuss how its data should stay fresh to improve the user experience: WebSockets, polling (including long polling), a combination, or updates only on load/user action. Choose based on how quickly users need changes, expected update frequency, network/battery/server cost and access rules; do not automatically add realtime updates everywhere. Record the choice and reason in the feature plan during schema/frontend planning. Reuse the shared realtime connection and fallback where suitable, and define screen/background cleanup, reconnect recovery and stale/error behavior. Host signup insights are an example: event WebSocket updates trigger a host-authorized HTTP refresh, with long polling as transport fallback, while existing values remain visible.
 
-Never commit or push automatically. Leave all work uncommitted and unpushed for user review. Only commit or push when the user explicitly requests that specific action after reviewing; do not infer approval from earlier actions or broad access.
+Commits go straight to `main` and are pushed to `origin/main`; there are no pull requests. Commit or push when the user asks; do not infer it from earlier actions or broad access.
 
 Keep these files short and factual. Never commit secrets or chat transcripts.

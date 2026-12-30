@@ -55,7 +55,7 @@ func TestPostGISMapFlow(t *testing.T) {
 		t.Fatalf("second migration run: %v", err)
 	}
 	var versions int
-	if err = pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&versions); err != nil || versions != 18 {
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&versions); err != nil || versions != 20 {
 		t.Fatalf("migration count %d: %v", versions, err)
 	}
 
@@ -98,7 +98,7 @@ func TestPostGISMapFlow(t *testing.T) {
 		}
 		params := database.CreateEventParams{
 			HostID: hostID, PlaceID: placeID, StatusID: statusID, Title: "Test event",
-			Type: "football", StartsAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}, Capacity: 1,
+			Type: "football", StartsAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}, EndsAt: pgtype.Timestamptz{Time: time.Now().Add(6 * time.Hour), Valid: true}, Capacity: 1,
 		}
 		event, err := database.New(pool).CreateEvent(ctx, params)
 		if err != nil {
@@ -265,9 +265,9 @@ func TestExploreFlow(t *testing.T) {
 		t.Fatalf("places outside their district outline: %d (%v)", placesOutsideDistrict, err)
 	}
 	// An event beyond the seven-day window must not count as coming up.
-	_, err = pool.Exec(ctx, `INSERT INTO events (host_id, place_id, status_id, title, type, starts_at, capacity)
+	_, err = pool.Exec(ctx, `INSERT INTO events (host_id, place_id, status_id, title, type, starts_at, ends_at, capacity)
         VALUES ('20000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000100',
-        '10000000-0000-4000-8000-000000000001', 'Too far ahead', 'football', statement_timestamp() + interval '10 days', 4)`)
+        '10000000-0000-4000-8000-000000000001', 'Too far ahead', 'football', statement_timestamp() + interval '10 days', statement_timestamp() + interval '10 days 2 hours', 4)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,9 +325,9 @@ func TestExploreFlow(t *testing.T) {
 	}
 
 	// Carousels are capped per place while the count stays exact.
-	_, err = pool.Exec(ctx, `INSERT INTO events (host_id, place_id, status_id, title, type, starts_at, capacity)
+	_, err = pool.Exec(ctx, `INSERT INTO events (host_id, place_id, status_id, title, type, starts_at, ends_at, capacity)
         SELECT '20000000-0000-4000-8000-000000000001', id, '10000000-0000-4000-8000-000000000001',
-        'Extra walk '||number, 'walk', statement_timestamp() + number * interval '1 hour', 4
+        'Extra walk '||number, 'walk', statement_timestamp() + number * interval '1 hour', statement_timestamp() + (number + 2) * interval '1 hour', 4
         FROM places, generate_series(1, 25) AS number WHERE slug = 'doongi-ground'`)
 	if err != nil {
 		t.Fatal(err)

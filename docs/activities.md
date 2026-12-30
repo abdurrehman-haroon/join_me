@@ -44,7 +44,7 @@ Source means the initiating surface: opening event details from personal activit
 | area_viewed | area | Frontend, when a loaded city or district explore page becomes visible; at most once per session per area | {} |
 | event_viewed | event | Frontend, when loaded event details become visible | snapshot, timing, viewer_role |
 | empty_results_viewed | place or none | Retired with the old Map screen; historical rows only | sport, empty_kind; timing for place visits |
-| event_creation_started | place or none | Frontend, when creation form opens; none when the ＋ opens it before a place is picked | timing (zero at start); optional entry: create_tab (bottom-bar ＋) or place_card (Start something link) |
+| event_creation_started | place or none | Frontend, when creation form opens; none when the ＋ opens it before a place is picked | timing (zero at start); optional entry: create_tab (bottom-bar ＋) place_card (Start something link), repeat_past_list, repeat_details or repeat_happening (Do it again on the Past list, a plan's page or the happening) |
 | event_creation_submitted | place | Frontend, locally valid form submitted | timing, attempt_number |
 | place_search_selected | place | Frontend, "Use this place" in the place picker (event_form, step 2+) | timing, via (map_dot, list, search, pin_duplicate_check), position (1+ for list/search, null otherwise), result_count, query (0–100 characters), location_on |
 | place_search_abandoned | None | Frontend, place picker left without a pick (event_form, step 2+) | timing, query, result_count, location_on, reason (back, closed) |
@@ -52,7 +52,7 @@ Source means the initiating surface: opening event details from personal activit
 | event_shared | event | Frontend, a Share button (celebration, its Share bar, or event details); its own interaction at step 1 | via (whatsapp, share_sheet), referrer_interaction_id; sharing opened, not confirmed sent |
 | celebration_closed | event | Frontend, the after-posting celebration closes (celebration); its own interaction at step 1 | how (whatsapp, share_sheet, map, timed_out, dismissed), shown_ms, referrer_interaction_id (the creation) |
 | location_permission_answered | None | Frontend, the phone's location prompt answered from the picker (event_form, step 2+) | timing, answer (while_using, only_this_time, denied); never the location |
-| event_created | event | Backend, successful event creation | snapshot |
+| event_created | event | Backend, successful event creation | snapshot; on a repeat also repeat_of (the old plan) and people_told (how many were told) |
 | event_edited | event | Backend, successful edit that changes stored values | changes, snapshot |
 | event_cancelled | event | Backend, successful transition to cancelled | previous_status, snapshot |
 | join_attempted | event | Frontend, explicit join submission | timing, attempt_number |
@@ -275,7 +275,7 @@ Discovery verification (2026-10-18): database-backed make check passes. Tests co
 
 ## Chat engagement tracking (implemented 2026-10-19)
 
-- `chat_opened`: event target, source `event_details`, actor assigned by ingestion. The frontend starts a zero-timing interaction only after a successful authorized history load and Modal.onShow. Empty/read-only authorized chats count; initial loading, denial and errors do not. History refresh, pagination and realtime updates preserve the visit; closing and reopening creates a new UUID. `interaction_paused/resumed/closed` use `event_chat` and existing visible-foreground cumulative timing. Backgrounding does not create another opening. Client observations are not authoritative proof of membership.
+- `chat_opened`: event target, source `event_details` (or `happenings`, with the tap as referrer), actor assigned by ingestion. The frontend starts a zero-timing interaction only after a successful authorized history load and Modal.onShow. Empty/read-only authorized chats count; initial loading, denial and errors do not. History refresh, pagination and realtime updates preserve the visit; closing and reopening creates a new UUID. `interaction_paused/resumed/closed` use `event_chat` and existing visible-foreground cumulative timing. Backgrounding does not create another opening. Client observations are not authoritative proof of membership.
 - `message_sent`: backend only, event target, source `event_chat`, server-owned actor/time, null interaction_step and post-insertion snapshot. It shares the message/sequence/outbox transaction; tracking failure rolls all of them back. Optional activity headers correlate with the originating chat visit. A pending message retains its original headers even after chat reopening; the existing message UUID/body contract deduplicates retries, including retries after cancellation. An already saved message is not reattributed by later headers. Legacy callers without headers still produce uncorrelated outcomes.
 - No message body, draft, names, message length or extra message ID is copied into activity details. Existing migration/enums suffice. Message storage and frontend pending-draft persistence behavior are unchanged.
 - `backend/reports/chat.sql` reports join memberships opening chat/sending a message within 24 hours, stopping on leave/rejoin. The “opening and sending” column means both observed during that membership window; it does not establish order. Separate chat-visit conversion requires matching actor/session/interaction/event and accepts five minutes of client-clock tolerance. It reports messages missing an observed opening separately. Join-to-open uses client timestamps inside server membership windows, so clock skew near boundaries can affect attribution. Recent follow-up is provisional, absence of an opening is incomplete observation, and messages are not proof that a game happened.
@@ -306,4 +306,22 @@ Migration 000017 adds `place_pinned`, sent when someone uses a place they pinned
 
 ## Sharing tracking (2026-11-28)
 
-Question answered: how many hosts share a plan straight after posting, which way, and how often plans are shared from event details. Migration 000018 adds `event_shared`, `celebration_closed` and the source `celebration` (the screen after posting and the Share bar it leaves on the map). Both are single moments in their own interaction at step 1, targeting the event, with `referrer_interaction_id` pointing at the creation (from the celebration) or the details screen. Phones do not report whether a share was sent, so `event_shared` means sharing was opened. Event views opened from a `joinme://` link are recorded with source `explore` for now.
+Question answered: how many hosts share a plan straight after posting, which way, and how often plans are shared from event details. Migration 000018 adds `event_shared`, `celebration_closed` and the source `celebration` (the screen after posting and the Share bar it leaves on the map). Both are single moments in their own interaction at step 1, targeting the event, with `referrer_interaction_id` pointing at the creation (from the celebration) or the details screen. Phones do not report whether a share was sent, so `event_shared` means sharing was opened. Sharing from a "Nobody's in yet" reminder has source `happenings`, with the tap on the reminder as referrer. Event views opened from a `joinme://` link are recorded with source `explore` for now.
+
+## Happenings tracking (2026-12-29)
+
+Questions answered: which notifications people open, how quickly, and whether from the banner or the list. Migration 000021 adds `notification_opened`, `notification_banner_dismissed`, the trackable `happening` and the source `happenings`. Both are single moments in their own interaction at step 1, targeting the newest happening in the line; only your own happenings are accepted. `notification_opened` details: `kind`, `via` (banner or list), `item_count` (how many happenings the line grouped) and `age_ms`. `notification_banner_dismissed` details: `kind` and `how` (timed_out, swiped, or replaced by a newer banner). For a chat message there is no happening: `kind` is `message`, the target is the event, `message_id` says which message, and `item_count` is the chat's unread count. A tap in the Chats list counts only when the chat had something unread. A chat opened this way records `chat_opened` with source `happenings` and the same referrer. A plan opened from a happening records `event_viewed` with source `happenings` and `referrer_interaction_id` pointing at the tap. The `happenings` rows say what was sent, so nothing else is recorded.
+
+Open rate by kind:
+
+```sql
+SELECT happenings.kind, count(*) AS sent, count(opened.trackable_id) AS opened
+FROM happenings LEFT JOIN (
+    SELECT DISTINCT trackable_id FROM activities WHERE action = 'notification_opened'
+) AS opened ON opened.trackable_id = happenings.id
+GROUP BY happenings.kind;
+```
+
+Which tip gets an empty plan opened from its reminder (`JOIN reminders ON reminders.id = happenings.reminder_id`, grouped by `reminders.tip`) and shared (`event_shared` with source `happenings`, whose referrer is the `notification_opened` row's `interaction_id`) can be read the same way.
+
+A grouped line is opened through its newest happening, so for `joined` and `left` this counts lines opened against happenings sent.

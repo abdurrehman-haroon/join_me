@@ -27,41 +27,45 @@ func (q *Queries) CancelEvent(ctx context.Context, arg CancelEventParams) error 
 
 const createEvent = `-- name: CreateEvent :one
 WITH created_event AS (
-    INSERT INTO events (host_id, place_id, spot_id, status_id, title, type, starts_at, capacity)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-    RETURNING id, host_id, type, starts_at, capacity, created_at, updated_at, title, place_id, status_id, spot_id
+    INSERT INTO events (host_id, place_id, spot_id, status_id, title, type, starts_at, ends_at, capacity, repeated_from)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    RETURNING id, host_id, type, starts_at, capacity, created_at, updated_at, title, place_id, status_id, spot_id, ends_at, repeated_from
 ), added_host AS (
     INSERT INTO event_participants (event_id, user_id)
     SELECT id, host_id FROM created_event
     RETURNING event_id
 )
-SELECT created_event.id, created_event.host_id, created_event.type, created_event.starts_at, created_event.capacity, created_event.created_at, created_event.updated_at, created_event.title, created_event.place_id, created_event.status_id, created_event.spot_id FROM created_event
+SELECT created_event.id, created_event.host_id, created_event.type, created_event.starts_at, created_event.capacity, created_event.created_at, created_event.updated_at, created_event.title, created_event.place_id, created_event.status_id, created_event.spot_id, created_event.ends_at, created_event.repeated_from FROM created_event
 JOIN added_host ON added_host.event_id = created_event.id
 `
 
 type CreateEventParams struct {
-	HostID   pgtype.UUID
-	PlaceID  pgtype.UUID
-	SpotID   pgtype.UUID
-	StatusID pgtype.UUID
-	Title    string
-	Type     string
-	StartsAt pgtype.Timestamptz
-	Capacity int32
+	HostID       pgtype.UUID
+	PlaceID      pgtype.UUID
+	SpotID       pgtype.UUID
+	StatusID     pgtype.UUID
+	Title        string
+	Type         string
+	StartsAt     pgtype.Timestamptz
+	EndsAt       pgtype.Timestamptz
+	Capacity     int32
+	RepeatedFrom pgtype.UUID
 }
 
 type CreateEventRow struct {
-	ID        pgtype.UUID
-	HostID    pgtype.UUID
-	Type      string
-	StartsAt  pgtype.Timestamptz
-	Capacity  int32
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
-	Title     string
-	PlaceID   pgtype.UUID
-	StatusID  pgtype.UUID
-	SpotID    pgtype.UUID
+	ID           pgtype.UUID
+	HostID       pgtype.UUID
+	Type         string
+	StartsAt     pgtype.Timestamptz
+	Capacity     int32
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+	Title        string
+	PlaceID      pgtype.UUID
+	StatusID     pgtype.UUID
+	SpotID       pgtype.UUID
+	EndsAt       pgtype.Timestamptz
+	RepeatedFrom pgtype.UUID
 }
 
 // Creating the host membership in the same statement keeps creation atomic.
@@ -74,7 +78,9 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Creat
 		arg.Title,
 		arg.Type,
 		arg.StartsAt,
+		arg.EndsAt,
 		arg.Capacity,
+		arg.RepeatedFrom,
 	)
 	var i CreateEventRow
 	err := row.Scan(
@@ -89,6 +95,8 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Creat
 		&i.PlaceID,
 		&i.StatusID,
 		&i.SpotID,
+		&i.EndsAt,
+		&i.RepeatedFrom,
 	)
 	return i, err
 }
@@ -117,7 +125,8 @@ func (q *Queries) GetCancelledEventStatus(ctx context.Context) (pgtype.UUID, err
 
 const getEvent = `-- name: GetEvent :one
 WITH event_detail AS (
-    SELECT events.id, events.host_id, events.type, events.starts_at, events.capacity, events.created_at, events.updated_at, events.title, events.place_id, events.status_id, events.spot_id, places.name AS place_name, places.location,
+    SELECT events.id, events.host_id, events.type, events.starts_at, events.capacity, events.created_at, events.updated_at, events.title, events.place_id, events.status_id, events.spot_id, events.ends_at, events.repeated_from, places.name AS place_name, places.location,
+        places.created_by AS place_created_by, places.status AS place_status, places.review_status AS place_review_status,
         places.slug AS place_slug, district.slug AS district_slug, district.name AS district_name,
         place_spots.name AS spot_name, place_spots.location AS spot_location,
         users.display_name AS host_name, status.name AS status_name, status.slug AS status_slug,
@@ -132,7 +141,7 @@ WITH event_detail AS (
     WHERE events.id = $2 AND status.statusable_type = 'event'
 )
 SELECT jsonb_build_object(
-    'id', id, 'title', title, 'type', type, 'starts_at', starts_at, 'capacity', capacity,
+    'id', id, 'title', title, 'type', type, 'starts_at', starts_at, 'ends_at', ends_at, 'capacity', capacity,
     'host', jsonb_build_object('id', host_id, 'display_name', host_name),
     'place', jsonb_build_object('id', place_id, 'name', place_name, 'slug', place_slug,
         'district', jsonb_build_object('slug', district_slug, 'name', district_name),
@@ -143,7 +152,10 @@ SELECT jsonb_build_object(
     'status', jsonb_build_object('id', status_id, 'name', status_name, 'slug', status_slug),
     'viewer', jsonb_build_object('id', $1::uuid,
         'is_host', COALESCE(host_id = $1::uuid, false),
-        'is_participant', EXISTS(SELECT 1 FROM event_participants WHERE event_id = event_detail.id AND user_id = $1::uuid)),
+        'is_participant', EXISTS(SELECT 1 FROM event_participants WHERE event_id = event_detail.id AND user_id = $1::uuid),
+        -- Whether they could make a plan here themselves; the same rule as CanUsePlace.
+        'can_use_place', COALESCE(place_status = 'active' AND (place_created_by = $1::uuid
+            OR (place_created_by IS NULL AND place_review_status <> 'rejected')), false)),
     'participants', participants, 'participant_count', jsonb_array_length(participants),
     'sequence', COALESCE((SELECT last_sequence::text FROM realtime_streams WHERE target_type = 'event_details' AND target_id = event_detail.id), '0'),
     'available_spots', GREATEST(capacity - jsonb_array_length(participants), 0),
@@ -210,7 +222,9 @@ func (q *Queries) GetScheduledEventStatus(ctx context.Context) (pgtype.UUID, err
 }
 
 const joinEvent = `-- name: JoinEvent :execrows
-INSERT INTO event_participants (event_id, user_id) VALUES ($1, $2)
+INSERT INTO event_participants (event_id, user_id, last_read_sequence)
+VALUES ($1, $2, COALESCE((SELECT last_sequence FROM realtime_streams
+    WHERE target_type = 'event_messages' AND target_id = $1), 0))
 ON CONFLICT (event_id, user_id) DO NOTHING
 `
 
@@ -219,6 +233,7 @@ type JoinEventParams struct {
 	UserID  pgtype.UUID
 }
 
+// Older chat messages count as read; only ones sent after joining are unread.
 func (q *Queries) JoinEvent(ctx context.Context, arg JoinEventParams) (int64, error) {
 	result, err := q.db.Exec(ctx, joinEvent, arg.EventID, arg.UserID)
 	if err != nil {
@@ -246,7 +261,7 @@ func (q *Queries) LeaveEvent(ctx context.Context, arg LeaveEventParams) (int64, 
 
 const listUserEvents = `-- name: ListUserEvents :one
 WITH matching_events AS (
-    SELECT events.id, events.host_id, events.type, events.starts_at, events.capacity, events.created_at, events.updated_at, events.title, events.place_id, events.status_id, events.spot_id, places.name AS place_name, places.location,
+    SELECT events.id, events.host_id, events.type, events.starts_at, events.capacity, events.created_at, events.updated_at, events.title, events.place_id, events.status_id, events.spot_id, events.ends_at, events.repeated_from, places.name AS place_name, places.location,
         places.slug AS place_slug, district.slug AS district_slug, district.name AS district_name,
         place_spots.name AS spot_name, place_spots.location AS spot_location,
         users.display_name AS host_name, status.name AS status_name, status.slug AS status_slug
@@ -259,21 +274,21 @@ WITH matching_events AS (
     WHERE status.statusable_type = 'event'
         AND (host_id = $2::uuid OR EXISTS (
             SELECT 1 FROM event_participants WHERE event_id = events.id AND user_id = $2::uuid))
-        AND ((status.slug = 'scheduled' AND starts_at > statement_timestamp()) = ($3::text = 'upcoming'))
+        AND ((status.slug = 'scheduled' AND ends_at > statement_timestamp()) = ($3::text = 'upcoming'))
 ), limited_events AS (
-    SELECT id, host_id, type, starts_at, capacity, created_at, updated_at, title, place_id, status_id, spot_id, place_name, location, place_slug, district_slug, district_name, spot_name, spot_location, host_name, status_name, status_slug, row_number() OVER (ORDER BY
+    SELECT id, host_id, type, starts_at, capacity, created_at, updated_at, title, place_id, status_id, spot_id, ends_at, repeated_from, place_name, location, place_slug, district_slug, district_name, spot_name, spot_location, host_name, status_name, status_slug, row_number() OVER (ORDER BY
         CASE WHEN $3::text = 'upcoming' THEN starts_at END ASC,
         CASE WHEN $3::text = 'past' THEN starts_at END DESC, id) AS position
     FROM matching_events ORDER BY position LIMIT 51 OFFSET $1::int
 ), event_summaries AS (
-    SELECT limited_events.id, limited_events.host_id, limited_events.type, limited_events.starts_at, limited_events.capacity, limited_events.created_at, limited_events.updated_at, limited_events.title, limited_events.place_id, limited_events.status_id, limited_events.spot_id, limited_events.place_name, limited_events.location, limited_events.place_slug, limited_events.district_slug, limited_events.district_name, limited_events.spot_name, limited_events.spot_location, limited_events.host_name, limited_events.status_name, limited_events.status_slug, limited_events.position, (SELECT count(*) FROM event_participants
+    SELECT limited_events.id, limited_events.host_id, limited_events.type, limited_events.starts_at, limited_events.capacity, limited_events.created_at, limited_events.updated_at, limited_events.title, limited_events.place_id, limited_events.status_id, limited_events.spot_id, limited_events.ends_at, limited_events.repeated_from, limited_events.place_name, limited_events.location, limited_events.place_slug, limited_events.district_slug, limited_events.district_name, limited_events.spot_name, limited_events.spot_location, limited_events.host_name, limited_events.status_name, limited_events.status_slug, limited_events.position, (SELECT count(*) FROM event_participants
         WHERE event_id = limited_events.id) AS participant_count
     FROM limited_events
 )
 SELECT jsonb_build_object(
     'next_offset', CASE WHEN (SELECT count(*) FROM limited_events) > 50 THEN $1::int + 50 ELSE NULL END,
     'events', COALESCE(jsonb_agg(jsonb_build_object(
-        'id', id, 'title', title, 'type', type, 'starts_at', starts_at, 'capacity', capacity,
+        'id', id, 'title', title, 'type', type, 'starts_at', starts_at, 'ends_at', ends_at, 'capacity', capacity,
         'host', jsonb_build_object('id', host_id, 'display_name', host_name),
         'place', jsonb_build_object('id', place_id, 'name', place_name, 'slug', place_slug,
             'district', jsonb_build_object('slug', district_slug, 'name', district_name),
@@ -295,6 +310,7 @@ type ListUserEventsParams struct {
 	Section    string
 }
 
+// A plan stays in upcoming while it is happening and moves to past when it ends.
 func (q *Queries) ListUserEvents(ctx context.Context, arg ListUserEventsParams) ([]byte, error) {
 	row := q.db.QueryRow(ctx, listUserEvents, arg.PageOffset, arg.UserID, arg.Section)
 	var events []byte
@@ -303,7 +319,7 @@ func (q *Queries) ListUserEvents(ctx context.Context, arg ListUserEventsParams) 
 }
 
 const lockEventForParticipation = `-- name: LockEventForParticipation :one
-SELECT host_id, title, capacity, starts_at, status_id
+SELECT host_id, title, capacity, starts_at, ends_at, status_id
 FROM events WHERE id = $1 FOR UPDATE
 `
 
@@ -312,6 +328,7 @@ type LockEventForParticipationRow struct {
 	Title    string
 	Capacity int32
 	StartsAt pgtype.Timestamptz
+	EndsAt   pgtype.Timestamptz
 	StatusID pgtype.UUID
 }
 
@@ -323,20 +340,22 @@ func (q *Queries) LockEventForParticipation(ctx context.Context, id pgtype.UUID)
 		&i.Title,
 		&i.Capacity,
 		&i.StartsAt,
+		&i.EndsAt,
 		&i.StatusID,
 	)
 	return i, err
 }
 
 const updateEvent = `-- name: UpdateEvent :execrows
-UPDATE events SET title = $2, starts_at = $3, capacity = $4 WHERE id = $1
-AND (title, starts_at, capacity) IS DISTINCT FROM ($2, $3, $4)
+UPDATE events SET title = $2, starts_at = $3, ends_at = $4, capacity = $5 WHERE id = $1
+AND (title, starts_at, ends_at, capacity) IS DISTINCT FROM ($2, $3, $4, $5)
 `
 
 type UpdateEventParams struct {
 	ID       pgtype.UUID
 	Title    string
 	StartsAt pgtype.Timestamptz
+	EndsAt   pgtype.Timestamptz
 	Capacity int32
 }
 
@@ -345,6 +364,7 @@ func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) (int64
 		arg.ID,
 		arg.Title,
 		arg.StartsAt,
+		arg.EndsAt,
 		arg.Capacity,
 	)
 	if err != nil {

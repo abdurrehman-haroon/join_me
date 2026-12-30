@@ -36,6 +36,12 @@ func recordEventUpdate(ctx context.Context, queries *database.Queries, eventID p
 }
 
 func (handler Handler) RealtimeAccess(ctx context.Context, target realtime.Target, viewer pgtype.UUID) error {
+	if target.Type == database.RealtimeTargetTypeUserHappenings {
+		if target.ID != viewer {
+			return realtime.ErrForbidden
+		}
+		return nil
+	}
 	if target.Type != database.RealtimeTargetTypeEventDetails && target.Type != database.RealtimeTargetTypeEventMessages {
 		return realtime.ErrInvalidTarget
 	}
@@ -56,6 +62,14 @@ func (handler Handler) RealtimeAccess(ctx context.Context, target realtime.Targe
 func (handler Handler) RealtimeSnapshot(ctx context.Context, target realtime.Target, viewer pgtype.UUID, after int64) (realtime.Frame, error) {
 	if err := handler.RealtimeAccess(ctx, target, viewer); err != nil {
 		return realtime.Frame{}, err
+	}
+	if target.Type == database.RealtimeTargetTypeUserHappenings {
+		// Only a nudge: the phone then fetches GET /me/happenings, where rows are grouped into lines.
+		sequence, err := handler.Queries.GetRealtimeSequence(ctx, database.GetRealtimeSequenceParams{TargetType: target.Type, TargetID: target.ID})
+		if err != nil {
+			return realtime.Frame{}, err
+		}
+		return realtime.Frame{Type: "snapshot", TargetType: target.Type, TargetID: target.ID, Sequence: strconv.FormatInt(sequence, 10), Payload: json.RawMessage("{}")}, nil
 	}
 	if target.Type == database.RealtimeTargetTypeEventDetails {
 		payload, err := handler.Queries.GetEvent(ctx, database.GetEventParams{ID: target.ID, ViewerID: viewer})

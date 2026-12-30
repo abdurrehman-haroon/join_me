@@ -11,6 +11,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const canUsePlace = `-- name: CanUsePlace :one
+SELECT COALESCE(status = 'active' AND (created_by = $1::uuid
+    OR (created_by IS NULL AND review_status <> 'rejected')), false)::boolean
+FROM places WHERE id = $2
+`
+
+type CanUsePlaceParams struct {
+	UserID pgtype.UUID
+	ID     pgtype.UUID
+}
+
+// Private and rejected places can only be used by the person who made them.
+func (q *Queries) CanUsePlace(ctx context.Context, arg CanUsePlaceParams) (bool, error) {
+	row := q.db.QueryRow(ctx, canUsePlace, arg.UserID, arg.ID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createPinnedPlace = `-- name: CreatePinnedPlace :one
 INSERT INTO places (area_id, name, type, location, slug, source, review_status, created_by, kind_text)
 VALUES ($1, $2, $3::place_type,

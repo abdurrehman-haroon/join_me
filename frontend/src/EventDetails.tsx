@@ -16,9 +16,18 @@ import {
 import { compareSequence, validSequence } from "./realtime";
 import { useRealtimeTarget, liveStatusText } from "./RealtimeProvider";
 import EventForm from "./EventForm";
+import RepeatPlan from "./RepeatPlan";
 import EventChat from "./EventChat";
+import HappeningBanner from "./HappeningBanner";
+import type { HappeningTarget } from "./happenings";
+import { useHoldBanners } from "./HappeningsProvider";
 import HostSignupInsights from "./HostSignupInsights";
+import { formatClock } from "./planTimes";
 import { ShareButtons, useShareEvent } from "./share";
+
+// Happenings always belong to the app's own server.
+const happeningsURL =
+  process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8080";
 
 type Person = { id: string; display_name: string };
 export type EventSummary = {
@@ -26,6 +35,7 @@ export type EventSummary = {
   title: string;
   type: "football" | "cricket";
   starts_at: string;
+  ends_at: string;
   capacity: number;
   participant_count: number;
   available_spots: number;
@@ -74,12 +84,17 @@ export default function EventDetails({
   onEventChanged: () => void;
 }) {
   const shareEvent = useShareEvent();
+  // Something opened from a banner is on top of this plan, or of its chat.
+  const [covered, setCovered] = useState(false);
+  useHoldBanners(covered ? null : id);
   const [editing, setEditing] = useState(false);
+  const [repeating, setRepeating] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [event, setEvent] = useState<EventDetail | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [hasStarted, setHasStarted] = useState(false);
+  const [hasEnded, setHasEnded] = useState(false);
   const [mutating, setMutating] = useState(false);
   const [actionError, setActionError] = useState("");
   const bufferedDetail = useRef<EventDetail | null>(null);
@@ -124,7 +139,7 @@ export default function EventDetails({
   const [shown, setShown] = useState(false);
   const interaction = useActivityInteraction({
     enabled: shown && event?.id === id,
-    visible: shown && !editing && !chatOpen,
+    visible: shown && !editing && !repeating && !chatOpen && !covered,
     target: { type: "event", id: id ?? "" },
     source,
     startAction: "event_viewed",
@@ -263,17 +278,23 @@ export default function EventDetails({
 
   useEffect(() => {
     if (!event) return;
-    const remaining = new Date(event.starts_at).getTime() - Date.now();
-    const initial = setTimeout(() => setHasStarted(remaining <= 0), 0);
-    const kickoff =
-      remaining > 0 && remaining <= 2147483647
-        ? setTimeout(() => setHasStarted(true), remaining)
-        : undefined;
-    return () => {
-      clearTimeout(initial);
-      clearTimeout(kickoff);
-    };
+    // Flip each one now if its time has come, or when it does.
+    const timers = [
+      { at: event.starts_at, set: setHasStarted },
+      { at: event.ends_at, set: setHasEnded },
+    ].flatMap(({ at, set }) => {
+      const remaining = new Date(at).getTime() - Date.now();
+      return [
+        setTimeout(() => set(remaining <= 0), 0),
+        ...(remaining > 0 && remaining <= 2147483647
+          ? [setTimeout(() => set(true), remaining)]
+          : []),
+      ];
+    });
+    return () => timers.forEach(clearTimeout);
   }, [event]);
+
+  const over = hasEnded || (!!event && event.status.slug !== "scheduled");
 
   return (
     <Modal
@@ -328,7 +349,12 @@ export default function EventDetails({
         ) : event?.id === id ? (
           <ScrollView contentContainerStyle={styles.content}>
             <Text style={styles.kicker}>
-              {event.type.toUpperCase()} · {event.status.name.toUpperCase()}
+              {event.type.toUpperCase()} ·{" "}
+              {event.status.slug === "scheduled" && hasStarted
+                ? hasEnded
+                  ? "FINISHED"
+                  : "HAPPENING NOW"
+                : event.status.name.toUpperCase()}
             </Text>
             <Text style={styles.title}>{event.title}</Text>
             <Text style={styles.body}>{event.place.name}</Text>
@@ -340,8 +366,8 @@ export default function EventDetails({
                 year: "numeric",
                 hour: "numeric",
                 minute: "2-digit",
-                timeZoneName: "short",
-              })}
+              })}{" "}
+              – {formatClock(event.ends_at)}
             </Text>
             <Text style={styles.body}>Hosted by {event.host.display_name}</Text>
             <View style={styles.capacity}>
@@ -352,7 +378,9 @@ export default function EventDetails({
                 {event.status.slug !== "scheduled"
                   ? event.status.name
                   : hasStarted
-                    ? "Already started"
+                    ? hasEnded
+                      ? "Finished"
+                      : "Happening now"
                     : event.is_full
                       ? "Full"
                       : `${event.available_spots} spots left`}
@@ -365,6 +393,17 @@ export default function EventDetails({
               <Text accessibilityRole="alert" style={styles.actionError}>
                 {actionError}
               </Text>
+            )}
+            {/* Anyone who was in a finished or cancelled plan can host it again. */}
+            {event.viewer.is_participant && over && (
+              <Pressable
+                accessibilityRole="button"
+                disabled={mutating}
+                style={styles.participation}
+                onPress={() => setRepeating(true)}
+              >
+                <Text style={styles.participationText}>Do it again</Text>
+              </Pressable>
             )}
             {event.viewer.is_host ? (
               <View style={{ gap: 16 }}>
@@ -393,7 +432,7 @@ export default function EventDetails({
                     onPress={() =>
                       Alert.alert(
                         "Cancel event?",
-                        "This closes joining and keeps the event and participant list in Past. Participants will not receive a notification yet.",
+                        "This closes joining and keeps the event and participant list in Past. Everyone in it is told.",
                         [
                           { text: "Keep event", style: "cancel" },
                           {
@@ -415,7 +454,7 @@ export default function EventDetails({
               </View>
             ) : !event.viewer.id ? (
               <Text style={styles.body}>Participation is unavailable.</Text>
-            ) : (
+            ) : event.viewer.is_participant && over ? null : (
               <Pressable
                 accessibilityRole="button"
                 disabled={
@@ -523,6 +562,14 @@ export default function EventDetails({
             }}
           />
         )}
+        {repeating && id && (
+          <RepeatPlan
+            eventID={id}
+            apiURL={apiURL}
+            entry="repeat_details"
+            onClose={() => setRepeating(false)}
+          />
+        )}
         {event?.id === id && event.viewer.is_participant && (
           <EventChat
             key={`chat-${event.id}`}
@@ -531,11 +578,107 @@ export default function EventDetails({
             apiURL={apiURL}
             visible={chatOpen}
             eventWritable={event.status.slug === "scheduled"}
+            overlay={
+              <HappeningOverlay
+                onCovered={setCovered}
+                onEventChanged={onEventChanged}
+              />
+            }
+            covered={covered}
             onClose={() => setChatOpen(false)}
           />
         )}
+        <HappeningOverlay
+          onCovered={setCovered}
+          onEventChanged={onEventChanged}
+        />
       </View>
     </Modal>
+  );
+}
+
+// The banner and whatever it opens. Every screen that covers the app draws its own, inside
+// itself, so what opens lands on top and Back returns here.
+export function HappeningOverlay({
+  onCovered,
+  onEventChanged = () => {},
+}: {
+  onCovered?: (covered: boolean) => void;
+  onEventChanged?: () => void;
+}) {
+  const [target, setTarget] = useState<HappeningTarget | null>(null);
+  const show = (next: HappeningTarget | null) => {
+    setTarget(next);
+    onCovered?.(next !== null);
+  };
+  return (
+    <>
+      {target && (
+        <OpenedHappening
+          key={target.referrer}
+          target={target}
+          closeLabel="Back"
+          onClose={() => show(null)}
+          onEventChanged={onEventChanged}
+        />
+      )}
+      <HappeningBanner onOpen={show} />
+    </>
+  );
+}
+
+// A plan, its chat or the form to repeat it, opened from Happenings or a banner.
+export function OpenedHappening({
+  target,
+  closeLabel,
+  onClose,
+  onEventChanged = () => {},
+}: {
+  target: HappeningTarget;
+  closeLabel: string;
+  onClose: () => void;
+  onEventChanged?: () => void;
+}) {
+  const [covered, setCovered] = useState(false);
+  if (target.type === "repeat")
+    return (
+      <RepeatPlan
+        eventID={target.event.id}
+        apiURL={happeningsURL}
+        entry="repeat_happening"
+        onClose={onClose}
+      />
+    );
+  if (target.type === "chat")
+    return (
+      <EventChat
+        eventID={target.event.id}
+        title={target.event.title}
+        apiURL={happeningsURL}
+        visible
+        eventWritable={target.event.status === "scheduled"}
+        source="happenings"
+        referrerInteractionID={target.referrer}
+        overlay={
+          <HappeningOverlay
+            onCovered={setCovered}
+            onEventChanged={onEventChanged}
+          />
+        }
+        covered={covered}
+        onClose={onClose}
+      />
+    );
+  return (
+    <EventDetails
+      id={target.event.id}
+      apiURL={happeningsURL}
+      closeLabel={closeLabel}
+      source="happenings"
+      referrerInteractionID={target.referrer}
+      onClose={onClose}
+      onEventChanged={onEventChanged}
+    />
   );
 }
 
