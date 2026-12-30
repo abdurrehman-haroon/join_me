@@ -19,6 +19,6 @@ For every new or changed feature, explicitly assess whether activities should be
 
 For every new or changed feature, discuss how its data should stay fresh to improve the user experience: WebSockets, polling (including long polling), a combination, or updates only on load/user action. Choose based on how quickly users need changes, expected update frequency, network/battery/server cost and access rules; do not automatically add realtime updates everywhere. Record the choice and reason in the feature plan during schema/frontend planning. Reuse the shared realtime connection and fallback where suitable, and define screen/background cleanup, reconnect recovery and stale/error behavior. Host signup insights are an example: event WebSocket updates trigger a host-authorized HTTP refresh, with long polling as transport fallback, while existing values remain visible.
 
-Commits go straight to `main` and are pushed to `origin/main`; there are no pull requests. Commit or push when the user asks; do not infer it from earlier actions or broad access.
+Commits go straight to `main` and are pushed to `origin/main`; there are no pull requests. When a task is finished and `make check` passes, commit it and push `main` without waiting to be asked. Commit only your own finished work, never secrets.
 
 Keep these files short and factual. Never commit secrets or chat transcripts.
